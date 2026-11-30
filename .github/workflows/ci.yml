@@ -1,0 +1,84 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: check (${{ matrix.os }}, py${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ["3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: ${{ matrix.python }}
+      - run: uv sync --locked
+      - run: uv run ruff format --check .
+      - run: uv run ruff check .
+      - run: uv run mypy --strict src
+      - run: uv run lint-imports
+      - run: uv run pytest --cov
+      # No term list here: this reports not_run. The private-terms job does the real check.
+      - run: uv run python scripts/check_private_terms.py
+
+  private-terms:
+    name: private terms
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.12"
+      - name: Scan the working tree, full history and commit metadata
+        env:
+          AUTOBOT_FLOW_PRIVATE_TERMS: ${{ secrets.AUTOBOT_FLOW_PRIVATE_TERMS }}
+          IS_FORK_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+        run: |
+          if [ -z "$AUTOBOT_FLOW_PRIVATE_TERMS" ]; then
+            if [ "$IS_FORK_PR" = "true" ]; then
+              echo "private-terms: not_run (fork pull requests cannot read the secret; this is NOT a pass)"
+              echo "### private terms: not_run" >> "$GITHUB_STEP_SUMMARY"
+              echo "Fork pull requests cannot read the term list, so the check did not run. A maintainer runs it before merging." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "::error::AUTOBOT_FLOW_PRIVATE_TERMS is not available; the private-term check cannot run"
+            exit 1
+          fi
+          uv run --no-project python scripts/check_private_terms.py --require-terms --history --commit-messages
+
+  gitleaks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.12"
+      - name: Scan the full history with the pinned gitleaks (matches are redacted)
+        run: |
+          GITLEAKS="$(uv run --no-project python scripts/fetch_gitleaks.py)"
+          "$GITLEAKS" git --redact --no-banner --config .gitleaks.toml .

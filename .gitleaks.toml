@@ -1,0 +1,6 @@
+# Extends the default gitleaks rules. There are no exceptions.
+# If one is ever needed it must name one exact fake test value, never a folder or a rule.
+title = "autobot-flow"
+
+[extend]
+useDefault = true

@@ -1,1 +1,22 @@
 .superpowers/
+
+# Python and tooling
+__pycache__/
+*.py[cod]
+.venv*/
+.tools/
+dist/
+build/
+*.egg-info/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local-only
+.env
+.env.*
+.DS_Store

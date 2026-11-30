@@ -1,0 +1,21 @@
+# One line ending everywhere, so file digests match on every system.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.pdf binary
+*.woff binary
+*.woff2 binary
+*.zip binary
+*.whl binary
+*.gz binary
+*.tgz binary
+*.bz2 binary
+*.xz binary
+*.tar binary
+*.sqlite binary
+*.db binary
+*.bin binary
