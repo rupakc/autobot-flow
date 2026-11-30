@@ -8,7 +8,15 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
-from helpers import Git, assert_error, assert_found, commit, make_tar
+from helpers import (
+    ODD_NAMES,
+    Git,
+    assert_error,
+    assert_found,
+    branch_from_entries,
+    commit,
+    make_tar,
+)
 from support import FAKE_TERM, RunScript, load_script
 
 REPO_ARGS = ("--history", "--commit-messages")
@@ -29,7 +37,7 @@ def _scan(run_script: RunScript, repo: Path, *args: str) -> subprocess.Completed
         ("wide.txt", f"x\n{FAKE_TERM}\n".encode("utf-16")),
         ("wide32.txt", f"{FAKE_TERM}\n".encode("utf-32")),
         ("latin.txt", f"caf\xe9 {FAKE_TERM}\n".encode("latin-1")),
-        ("nul.txt", b"a\x00b " + FAKE_TERM.encode()),
+        ("zero-byte.txt", b"a\x00b " + FAKE_TERM.encode()),
         ("ctrl.txt", b"a\x1bb " + FAKE_TERM.encode()),
         ("data.bin", bytes(range(256)) + FAKE_TERM.encode()),
     ],
@@ -129,9 +137,7 @@ def test_incomplete_history_is_refused(
         (repo / f"f{i}.txt").write_text(f"{i}\n", encoding="utf-8")
         commit(git, f"c{i}")
     shallow = tmp_path / "shallow"
-    subprocess.run(
-        ["git", "clone", "-q", "--depth", "1", f"file://{repo}", str(shallow)], check=True
-    )
+    subprocess.run(["git", "clone", "-q", "--depth", "1", repo.as_uri(), str(shallow)], check=True)
     assert _scan(run_script, shallow).returncode == 2
     info = repo / ".git" / "info"
     info.mkdir(exist_ok=True)
@@ -142,7 +148,25 @@ def test_incomplete_history_is_refused(
     assert _scan(run_script, repo).returncode == 2
 
 
-def test_line_separator_in_a_file_name_does_not_break_the_scan(
+def test_odd_file_names_in_history_do_not_break_the_scan(
+    run_script: RunScript, repo: Path, git: Git, terms_env: dict[str, str], tmp_path: Path
+) -> None:
+    """Tab, line feed and U+2028 in names, built without touching the disk (any system)."""
+    (repo / "a.txt").write_text("fine\n", encoding="utf-8")
+    commit(git, "ok")
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    branch_from_entries(repo, terms_env, scratch, "odd", ODD_NAMES)
+    result = _scan(run_script, repo)
+    assert result.returncode == 0, result.stdout + result.stderr
+    branch_from_entries(repo, terms_env, scratch, "odd2", {"c\nd.txt": f"{FAKE_TERM}\n".encode()})
+    result = _scan(run_script, repo, "--ref", "refs/heads/odd2")
+    assert_found(result)
+    assert "c\nd" not in result.stdout
+
+
+@pytest.mark.posix_only(reason="Windows cannot create file names that contain a tab or a line feed")
+def test_odd_file_names_in_the_working_tree_do_not_break_the_scan(
     run_script: RunScript, repo: Path, git: Git
 ) -> None:
     (repo / f"a{chr(0x2028)}b.txt").write_text("fine\n", encoding="utf-8")

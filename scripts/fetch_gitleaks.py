@@ -11,13 +11,17 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import platform
 import sys
 import tarfile
+import time
+import urllib.error
 import urllib.request
 import zipfile
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
+from urllib.parse import urlparse
 
 VERSION = "8.30.1"
 
@@ -82,11 +86,47 @@ def platform_key(system: str, machine: str) -> str:
     return f"{os_name}/{arch}"
 
 
-def _download(url: str, dest: Path) -> None:
-    if not url.startswith("https://"):
+ATTEMPTS = 4
+DELAYS = (1.0, 2.0, 4.0)  # seconds to wait before the 2nd, 3rd and 4th attempt
+TOTAL_SECONDS = 90.0  # no new attempt starts if its wait would pass this
+RETRY_STATUSES = frozenset({408, 429, 618})  # 618: an expired signed redirect link; and all 5xx
+
+
+def _retryable(exc: BaseException) -> bool:
+    """Temporary failures only. 404, 401, 403 and other client errors are final."""
+    if isinstance(exc, urllib.error.HTTPError):
+        return exc.code in RETRY_STATUSES or exc.code >= 500
+    return isinstance(exc, OSError | http.client.HTTPException)  # connection, timeout, truncated
+
+
+def download(
+    url: str,
+    dest: Path,
+    *,
+    attempts: int = ATTEMPTS,
+    delays: Sequence[float] = DELAYS,
+    total: float = TOTAL_SECONDS,
+    timeout: float = 60,
+    schemes: Sequence[str] = ("https",),
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> None:
+    """Fetch url into dest, retrying temporary failures. Each retry starts from the original URL
+    (so it gets a fresh redirect) and nothing is written unless the whole body arrived."""
+    if urlparse(url).scheme not in schemes:
         raise OSError("only https downloads are allowed")
-    with urllib.request.urlopen(url, timeout=120) as response:
-        dest.write_bytes(response.read())
+    deadline = clock() + total
+    for attempt in range(attempts):
+        try:
+            with urllib.request.urlopen(url, timeout=timeout) as response:
+                data = response.read()  # raises IncompleteRead on a truncated body
+            dest.write_bytes(data)
+            return
+        except (OSError, http.client.HTTPException) as exc:
+            wait = delays[min(attempt, len(delays) - 1)]
+            if not _retryable(exc) or attempt == attempts - 1 or clock() + wait > deadline:
+                raise
+            sleep(wait)
 
 
 def _sha256(path: Path) -> str:
@@ -118,7 +158,7 @@ def ensure_gitleaks(
     machine: str,
     *,
     checksums: Mapping[str, tuple[str, str]] = CHECKSUMS,
-    download: Download = _download,
+    download: Download = download,
 ) -> Path:
     """Return the path of a verified gitleaks binary, downloading it when needed."""
     key = platform_key(system, machine)
@@ -132,7 +172,7 @@ def ensure_gitleaks(
         archive.unlink(missing_ok=True)
         try:
             download(f"{BASE_URL}/v{VERSION}/{asset}", archive)
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, http.client.HTTPException) as exc:
             archive.unlink(missing_ok=True)
             raise FetchError(f"download failed ({type(exc).__name__})") from exc
         if _sha256(archive) != expected:

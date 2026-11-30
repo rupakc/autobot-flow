@@ -269,7 +269,7 @@ def test_finds_term_in_tar_link_target_and_zip_comment(run_script: RunScript, wo
     assert "links.tar" not in result.stdout and "commented.zip" not in result.stdout
 
 
-@pytest.mark.skipif(os.name == "nt", reason="symlinks need privileges on Windows")
+@pytest.mark.posix_only(reason="creating a symlink on Windows needs a privilege that CI lacks")
 def test_finds_term_in_symlink_target_without_following(run_script: RunScript, work: Path) -> None:
     (work / "link").symlink_to(f"missing/{FAKE_TERM}")
     outside = work.parent / "outside"
@@ -282,7 +282,7 @@ def test_finds_term_in_symlink_target_without_following(run_script: RunScript, w
     assert "f.txt" not in result.stdout  # the target directory is not followed
 
 
-@pytest.mark.skipif(os.name == "nt", reason="fifos are POSIX only")
+@pytest.mark.posix_only(reason="named pipes (os.mkfifo) do not exist on Windows")
 def test_special_files_are_not_opened(run_script: RunScript, work: Path) -> None:
     os.mkfifo(work / "pipe")
     assert run_script("--path", str(work)).returncode == 0
@@ -320,7 +320,7 @@ def test_build_output_mode_skips_only_git_and_pycache(run_script: RunScript, wor
     assert_found(run_script("--path", str(work)))
 
 
-@pytest.mark.skipif(os.name == "nt", reason="permission bits differ on Windows")
+@pytest.mark.posix_only(reason="chmod 0 does not make a file unreadable to its owner on Windows")
 @pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root can read anything")
 def test_unreadable_file_fails(run_script: RunScript, work: Path) -> None:
     secret = work / "locked.txt"

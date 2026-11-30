@@ -30,7 +30,9 @@ def _steps(workflow: dict[str, object]) -> list[dict[str, object]]:
 
 
 @pytest.mark.skipif(shutil.which("make") is None, reason="make is not installed")
-@pytest.mark.skipif(os.name == "nt", reason="stub scripts are POSIX")
+@pytest.mark.posix_only(
+    reason="the stub uv is a shell script, and make is not installed on Windows"
+)
 @pytest.mark.parametrize("how", ["environment", "command-line"])
 def test_prepush_recipe_passes_refs_as_data_and_does_not_echo_them(
     tmp_path: Path, repo: Path, git: Git, how: str
@@ -67,7 +69,9 @@ def test_prepush_recipe_passes_refs_as_data_and_does_not_echo_them(
 
 
 @pytest.mark.skipif(shutil.which("make") is None, reason="make is not installed")
-@pytest.mark.skipif(os.name == "nt", reason="stub scripts are POSIX")
+@pytest.mark.posix_only(
+    reason="the stub uv is a shell script, and make is not installed on Windows"
+)
 def test_a_failing_gitleaks_test_run_stops_prepush_before_any_scan(
     tmp_path: Path, repo: Path, git: Git
 ) -> None:

@@ -16,12 +16,12 @@ from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 
+import helpers
 import pytest
-from helpers import Git, commit, expect, get_gitleaks
+from helpers import ODD_NAMES, Git, branch_from_entries, commit, expect, get_gitleaks
 from support import FAKE_TERM, SCRIPTS, load_script
 
 pytestmark = pytest.mark.gitleaks  # `make prepush` runs these before it scans anything
-posix_only = pytest.mark.skipif(os.name == "nt", reason="uses POSIX scripts and file modes")
 Prepush = Callable[..., tuple[int, str]]
 
 
@@ -305,7 +305,8 @@ def test_a_token_is_found_at_positions_around_every_chunk_boundary(
     assert done.returncode == 2
     leaks = {name: 0 for name in blobs}
     for f in json.loads((tmp_path / "r.json").read_text(encoding="utf-8")):
-        chunk = manifest[Path(os.path.relpath(f["File"], out)).as_posix()]
+        relative = os.path.relpath(os.path.realpath(f["File"]), os.path.realpath(out))
+        chunk = manifest[Path(relative).as_posix()]
         if not (f["RuleID"] == pp.CANARY_RULE and f["StartLine"] == chunk.canary_line):
             leaks[chunk.object_id] += 1
     missed = [name for name, count in leaks.items() if count == 0]
@@ -317,13 +318,19 @@ def test_a_token_is_found_at_positions_around_every_chunk_boundary(
 
 
 def _fake_gitleaks(tmp_path: Path, body: str) -> Path:
-    path = tmp_path / "fake-gitleaks"
-    path.write_text(f"#!{sys.executable}\n{body}\n", encoding="utf-8")
-    path.chmod(0o755)
-    return path
+    """A stand-in gitleaks that runs `body`: a shell launcher, or a .cmd file on Windows."""
+    script = tmp_path / "fake_gitleaks.py"
+    script.write_text(body + "\n", encoding="utf-8")
+    if os.name == "nt":
+        launcher = tmp_path / "fake-gitleaks.cmd"
+        launcher.write_text(f'@"{sys.executable}" "{script}" %*\r\n', encoding="utf-8")
+        return launcher
+    launcher = tmp_path / "fake-gitleaks"
+    launcher.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n', encoding="utf-8")
+    launcher.chmod(0o755)
+    return launcher
 
 
-@posix_only
 @pytest.mark.parametrize(
     "body",
     [
@@ -343,11 +350,26 @@ def test_gitleaks_failures_and_silent_runs_fail(
     expect(code == 1, "a tool failure or silent success never passes")
 
 
-@posix_only
+SIGNALS_REASON = (
+    "a child process on Windows cannot catch SIGINT, SIGTERM or SIGHUP: send_signal ends it at "
+    "once, so no cleanup can run"
+)
+
+
+def _signal(name: str, number: int) -> object:
+    return pytest.param(
+        number, id=name.lower(), marks=pytest.mark.posix_only(reason=SIGNALS_REASON)
+    )
+
+
 @pytest.mark.parametrize(
     "sig",
-    [None, signal.SIGINT, signal.SIGTERM, signal.SIGHUP],
-    ids=["failure", "sigint", "sigterm", "sighup"],
+    [
+        pytest.param(None, id="failure"),
+        _signal("SIGINT", signal.SIGINT),
+        _signal("SIGTERM", signal.SIGTERM),
+        _signal("SIGHUP", getattr(signal, "SIGHUP", 1)),
+    ],
 )
 def test_plaintext_chunk_files_are_private_and_always_removed(
     repo: Path, git: Git, tmp_path: Path, terms_env: dict[str, str], sig: int | None
@@ -369,7 +391,8 @@ def test_plaintext_chunk_files_are_private_and_always_removed(
         f"time.sleep({0 if sig is None else 60})\n"
         "sys.exit(3)\n"
     )
-    env = {**terms_env, "REFS": "main", "TMPDIR": str(scratch)}
+    env = {**terms_env, "REFS": "main"}
+    env.update(TMPDIR=str(scratch), TMP=str(scratch), TEMP=str(scratch))  # POSIX and Windows
     proc = subprocess.Popen(
         [sys.executable, str(SCRIPTS / "prepush.py"), "--repo", str(repo), "--gitleaks-only",
          "--gitleaks", str(_fake_gitleaks(tmp_path, body))],
@@ -385,12 +408,12 @@ def test_plaintext_chunk_files_are_private_and_always_removed(
     assert proc.returncode != 0
     modes = eval(record.read_text(encoding="utf-8"))
     expect(len(modes) > 10, "folders and files were written")
-    expect(all(m == 0o700 for kind, m in modes if kind == "d"), "folders are private")
-    expect(all(m == 0o600 for kind, m in modes if kind == "f"), "files are private")
+    if os.name != "nt":  # Windows reports every file as 0o666 whatever its access list says
+        expect(all(m == 0o700 for kind, m in modes if kind == "d"), "folders are private")
+        expect(all(m == 0o600 for kind, m in modes if kind == "f"), "files are private")
     expect(list(scratch.iterdir()) == [], "temporary folder removed")
 
 
-@posix_only
 def test_gitleaks_receives_safe_flags_and_a_clean_environment(
     prepush: Prepush, repo: Path, git: Git, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -625,9 +648,7 @@ def test_incomplete_history_is_refused(
     for i in range(3):
         add(repo, git, f"f{i}.txt", f"{i}\n")
     shallow = tmp_path / "shallow"
-    subprocess.run(
-        ["git", "clone", "-q", "--depth", "1", f"file://{repo}", str(shallow)], check=True
-    )
+    subprocess.run(["git", "clone", "-q", "--depth", "1", repo.as_uri(), str(shallow)], check=True)
     code, out = prepush(shallow, "main", "--gitleaks-only")
     expect(code == 1 and "shallow" in out, "shallow clone refused")
     info = repo / ".git" / "info"
@@ -647,11 +668,28 @@ def test_incomplete_history_is_refused(
     expect(code == 1 and "partial" in out, "partial clones refused")
 
 
-def test_unusual_file_names_do_not_break_the_scan(prepush: Prepush, repo: Path, git: Git) -> None:
-    add(repo, git, "a\u2028b.txt", "line separator in the name\n")
-    add(repo, git, "tab\tname.txt", "x\n", "tab")
+def test_unusual_file_names_in_history_do_not_break_the_scans(
+    prepush: Prepush, repo: Path, git: Git, terms_env: dict[str, str], tmp_path: Path
+) -> None:
+    """Tab, line feed and U+2028 in names, built without touching the disk (any system)."""
+    add(repo, git, "a.txt", "fine\n")
+    branch_from_entries(repo, terms_env, tmp_path, "odd", ODD_NAMES)
+    code, out = prepush(repo, "odd")  # term scan and secret scan
+    expect(code == 0 and "reviewed findings used: 0" in out, "odd names are fine")
+    branch_from_entries(repo, terms_env, tmp_path, "odd2", {"c\nd.txt": f"{FAKE_TERM}\n".encode()})
+    code, out = prepush(repo, "odd2")
+    expect(code == 1, "the term is still found")
+    expect(FAKE_TERM not in out.lower() and "c\nd" not in out, "and no term or name is printed")
+
+
+@pytest.mark.posix_only(reason="Windows cannot create file names that contain a tab or a line feed")
+def test_unusual_file_names_in_the_working_tree_do_not_break_the_scan(
+    prepush: Prepush, repo: Path, git: Git
+) -> None:
+    add(repo, git, "tab\tname.txt", "x\n")
+    add(repo, git, "c\nd.txt", "x\n", "newline")
     code, _ = secrets_only(prepush, repo)
-    expect(code == 0, "U+2028 and tabs in names are fine")
+    expect(code == 0, "tabs and line feeds in names are fine")
 
 
 def test_full_run_combines_term_scan_and_secret_scans(
@@ -683,6 +721,7 @@ def test_the_gitleaks_fixture_fails_instead_of_skipping(monkeypatch: pytest.Monk
 
     monkeypatch.setattr(fetch, "ensure_gitleaks", refuse)
     monkeypatch.setattr("support.load_script", lambda name: fetch)
+    monkeypatch.setattr(helpers, "_GITLEAKS", {})
     with pytest.raises(pytest.fail.Exception):
         get_gitleaks(Path("/nonexistent"))
 
@@ -768,7 +807,6 @@ def test_tokens_in_file_names_and_ref_names_are_found(
     expect(leak_found(code, out, other), "token in a tag name found")
 
 
-@posix_only
 def test_file_name_that_is_not_utf8_blocks_the_scan(prepush: Prepush, repo: Path, git: Git) -> None:
     add(repo, git, "x", "x\n")
     blob = git("rev-parse", "HEAD:x")

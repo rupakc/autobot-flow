@@ -130,3 +130,15 @@ def git(work: Path, terms_env: dict[str, str]) -> Callable[..., str]:
 def repo(work: Path, git: Callable[..., str]) -> Path:
     git("init", "-q", "-b", "main")
     return work
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """Skip `posix_only(reason=...)` tests on Windows; every skip must give its reason."""
+    for item in items:
+        marker = item.get_closest_marker("posix_only")
+        if marker is not None:
+            reason = str(marker.kwargs.get("reason", ""))
+            if len(reason) < 20:
+                raise pytest.UsageError(f"{item.nodeid}: posix_only needs a precise reason")
+            if os.name == "nt":
+                item.add_marker(pytest.mark.skip(reason=reason))

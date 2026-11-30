@@ -64,7 +64,9 @@ afterwards:
 
 For an annotated tag use the tag object's ID. The script never pushes. Refs that were not listed
 (other branches, tags) are not scanned, so do not push them. The first run downloads a pinned
-gitleaks release into `.tools/` and checks its SHA-256. The tests that use it fail (they never skip)
+gitleaks release into `.tools/` and checks its SHA-256. Temporary download failures (timeouts, dropped
+connections, HTTP 408, 429, 5xx and the expired-link 618) are retried up to four times from the original
+release URL; 404, 401, 403 and a wrong checksum stop at once. The tests that use it fail (they never skip)
 if it cannot be obtained, also in `make check` and CI. `make check` and `make prepush` run pytest
 without `PYTEST_ADDOPTS` or `PYTEST_PLUGINS` so a leftover setting cannot skip tests.
 

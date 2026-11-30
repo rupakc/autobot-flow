@@ -25,7 +25,8 @@ def test_environment_is_isolated(repo: Path, git: Callable[..., str]) -> None:
     (repo / "f.txt").write_text("x", encoding="utf-8")
     git("add", "-A")
     git("commit", "-q", "-m", "probe")
-    assert git("rev-parse", "--show-toplevel") == str(repo.resolve())
+    # git prints C:/... on Windows where Path prints C:\...: compare the files, not the spellings
+    assert os.path.samefile(git("rev-parse", "--show-toplevel"), repo)
 
 
 def _head(path: Path) -> str:

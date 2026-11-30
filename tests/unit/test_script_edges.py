@@ -133,7 +133,7 @@ def test_download_uses_https_only(
     fg: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     with pytest.raises(OSError, match="https"):
-        fg._download("http://example.invalid/x", tmp_path / "x")
+        fg.download("http://example.invalid/x", tmp_path / "x")
 
     class Response(io.BytesIO):
         def __enter__(self) -> Response:
@@ -143,7 +143,7 @@ def test_download_uses_https_only(
             self.close()
 
     monkeypatch.setattr(urllib.request, "urlopen", lambda url, timeout: Response(b"payload"))
-    fg._download("https://example.invalid/x", tmp_path / "x")
+    fg.download("https://example.invalid/x", tmp_path / "x")
     assert (tmp_path / "x").read_bytes() == b"payload"
 
 

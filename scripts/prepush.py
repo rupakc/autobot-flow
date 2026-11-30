@@ -158,7 +158,9 @@ def check_report(
     reviewed = reviewed or {}
     by_file: dict[str, list[dict[str, object]]] = {}
     for finding in findings:
-        relative = Path(os.path.relpath(str(finding["File"]), out)).as_posix()
+        # realpath: Windows may report a short (RUNNER~1) or differently cased folder name
+        found_at, root = os.path.realpath(str(finding["File"])), os.path.realpath(out)
+        relative = Path(os.path.relpath(found_at, root)).as_posix()
         by_file.setdefault(relative, []).append(finding)
     if set(by_file) - set(manifest):
         raise PrepushError("incomplete: gitleaks reported a file that was not written")

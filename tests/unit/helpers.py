@@ -60,19 +60,60 @@ def expect(condition: bool, label: str) -> None:
         raise AssertionError(f"check failed: {label}")
 
 
+_GITLEAKS: dict[str, Path | str] = {}  # per process: the binary, or why it could not be had
+
+
 def get_gitleaks(tools_dir: Path | None = None) -> Path:
-    """The pinned, checksum-verified gitleaks. Never skips: a missing binary fails the test."""
+    """The pinned, checksum-verified gitleaks. Never skips: a missing binary fails the test.
+
+    The outcome, failure included, is remembered, so a failed download is tried once, not once
+    per test."""
     import platform
 
     import pytest
     from support import ROOT, load_script
 
-    fetch = load_script("fetch_gitleaks")
-    try:
-        return Path(
-            fetch.ensure_gitleaks(
-                tools_dir or ROOT / ".tools", platform.system(), platform.machine()
-            )
+    folder = tools_dir or ROOT / ".tools"
+    if str(folder) not in _GITLEAKS:
+        fetch = load_script("fetch_gitleaks")
+        try:
+            path = fetch.ensure_gitleaks(folder, platform.system(), platform.machine())
+            _GITLEAKS[str(folder)] = Path(path)
+        except fetch.FetchError as exc:
+            _GITLEAKS[str(folder)] = str(exc)
+    result = _GITLEAKS[str(folder)]
+    if isinstance(result, str):
+        pytest.fail(f"the pinned gitleaks is required and could not be obtained: {result}")
+    return result
+
+
+ODD_NAMES = {
+    "tab\tname.txt": b"tab in the name\n",
+    f"a{chr(0x2028)}b.txt": b"line separator in the name\n",
+    "c\nd.txt": b"line feed in the name\n",
+}
+
+
+def branch_from_entries(
+    repo: Path, env: dict[str, str], scratch: Path, branch: str, entries: dict[str, bytes]
+) -> str:
+    """Create a branch whose tree holds these names, without writing the files to disk.
+
+    Names with a tab or a line feed cannot exist on Windows disks, but a repository made on Linux
+    can hold them, so they are built with `git hash-object`, `git mktree -z` and `commit-tree`."""
+
+    def run(*args: str, data: bytes | None = None) -> str:
+        done = subprocess.run(
+            ["git", "-C", str(repo), *args], input=data, capture_output=True, check=True, env=env
         )
-    except fetch.FetchError as exc:
-        pytest.fail(f"the pinned gitleaks is required and could not be obtained: {exc}")
+        return done.stdout.decode().strip()
+
+    rows = []
+    for number, (name, content) in enumerate(entries.items()):
+        blob_file = scratch / f"blob-{number}"
+        blob_file.write_bytes(content)
+        rows.append(b"100644 blob " + run("hash-object", "-w", str(blob_file)).encode() + b"\t")
+        rows[-1] += name.encode("utf-8", "surrogateescape") + b"\0"
+    tree = run("mktree", "-z", data=b"".join(rows))
+    run("update-ref", f"refs/heads/{branch}", run("commit-tree", tree, "-m", "odd names"))
+    return tree
