@@ -164,3 +164,48 @@ def test_coverage_includes_scripts_and_counts_subprocesses() -> None:
     assert config["tool"]["coverage"]["report"]["fail_under"] == 95
     assert not config["tool"]["coverage"]["report"].get("exclude_lines")
     assert not config["tool"]["coverage"]["run"].get("omit")
+
+
+def _recipe_pytest(target: str) -> tuple[list[str], list[str]]:
+    """The pytest arguments and `env -u` names of a Makefile recipe, read with `make -n`."""
+    shown = subprocess.run(
+        ["make", "-n", "-C", str(ROOT), target], capture_output=True, text=True, check=True
+    ).stdout
+    command = next(part for part in shown.replace("\n", " && ").split("&&") if "pytest" in part)
+    words = command.split()
+    unset = [words[i + 1] for i, w in enumerate(words) if w == "-u"]
+    return words[words.index("pytest") + 1 :], unset
+
+
+@pytest.mark.skipif(shutil.which("make") is None, reason="make is not installed")
+@pytest.mark.parametrize(
+    ("target", "extra", "hostile"),
+    [
+        ("prepush", ["-m", "gitleaks"], {"PYTEST_ADDOPTS": "--collect-only"}),
+        ("prepush", ["-m", "gitleaks"], {"PYTEST_ADDOPTS": "-k control"}),
+        ("prepush", ["-m", "gitleaks"], {"PYTEST_PLUGINS": "nonexistent_plugin_module"}),
+        ("check", [], {"PYTEST_ADDOPTS": "-k control"}),
+        ("check", [], {"PYTEST_PLUGINS": "nonexistent_plugin_module"}),
+    ],
+)
+def test_the_recipes_run_all_required_tests_whatever_pytest_variables_are_set(
+    target: str, extra: list[str], hostile: dict[str, str]
+) -> None:
+    import sys
+
+    arguments, unset = _recipe_pytest(target)
+    assert {"PYTEST_ADDOPTS", "PYTEST_PLUGINS"} <= set(unset)
+    arguments = [a for a in arguments if a not in ("--cov", "-q")]
+    clean = {k: v for k, v in os.environ.items() if k not in hostile}
+    env = {k: v for k, v in {**clean, **hostile}.items() if k not in unset}
+    base = [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider"]
+    expected = subprocess.run(
+        [*base, *extra], cwd=ROOT, env=clean, capture_output=True, text=True, check=True
+    ).stdout.splitlines()
+    actual = subprocess.run(
+        [*base, *arguments], cwd=ROOT, env=env, capture_output=True, text=True, check=False
+    )
+    ids = lambda lines: [line for line in lines if "::" in line]  # noqa: E731
+    assert actual.returncode == 0, actual.stdout + actual.stderr
+    assert ids(actual.stdout.splitlines()) == ids(expected)
+    assert len(ids(expected)) > 50

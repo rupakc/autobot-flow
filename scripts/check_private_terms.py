@@ -1,30 +1,23 @@
 #!/usr/bin/env python3
 """Look for private terms in a repository and its history without ever printing them.
 
-Terms come from, in order: the file named by AUTOBOT_FLOW_PRIVATE_TERMS_FILE, the
-newline-separated AUTOBOT_FLOW_PRIVATE_TERMS, then ~/.autobot-flow-private/terms.txt (taken from
-the HOME or USERPROFILE variable only). Output names locations (path and line) and never a term:
-a path or ref name that matches is replaced by a numbered placeholder.
+Terms come from AUTOBOT_FLOW_PRIVATE_TERMS_FILE, then AUTOBOT_FLOW_PRIVATE_TERMS, then
+~/.autobot-flow-private/terms.txt (home from HOME or USERPROFILE only). Output never shows a term, a
+file, archive-member or ref name; locations are object IDs, numbers (file #N: the Nth entry of
+`git ls-files -z --cached --others --exclude-standard`; entry #N: the Nth folder entry walked; ref
+#N) and line numbers.
 
-Two modes:
-- Repository mode (no --path, or --history/--commit-messages): scans the files git would commit
-  (tracked plus untracked and not ignored) and, with --history, every file version and path in the
-  selected refs. Every file must be strict UTF-8 text without control characters (tab, LF, FF and
-  CR excepted); anything else is an ERROR, so no archive or other encoding is ever searched.
-- Build-output mode (--path DIR alone): walks a folder such as dist/ or a built site. Archives
-  (zip, whl, jar, egg, tar, gz, tgz, bz2, tbz, tbz2, xz, txz, lzma, tlz) are opened recursively
-  and text is also read as Latin-1, Windows-1252, UTF-16 and UTF-32. Other known archive suffixes
-  and headers fail closed (7z, rar, zst, tzst, lz4, lz, lzo, z, br, cab, cpio, deb, rpm, ar).
-  Formats not listed here, including ones with no recognizable header, are not detected.
+Repository mode (no --path, or --history/--commit-messages): the files git would commit and, with
+--history, every file version and path of the selected refs. Every file must be strict UTF-8 text
+without control characters (tab, LF, FF, CR excepted); anything else is an ERROR. Refs are full
+names (refs/heads/..., refs/tags/...) or short names matching exactly one branch or tag; --tip
+takes full object IDs resolved earlier. The history must be complete and local.
 
-Matching is case-insensitive, NFKC-normalized and ignores zero-width characters. Encoded terms
-(base64, hex, percent, escapes, entities) are NOT detected.
-
-Refs are full names (refs/heads/..., refs/tags/...) or short names that match exactly one branch or
-tag. The repository must have complete local history (no shallow clone, grafts, partial clone or
-alternates). --tip takes full object IDs that were resolved earlier, so every scanner sees the same.
-
-Exit codes: 0 clean or not_run, 1 findings or errors, 2 configuration or usage error.
+Build-output mode (--path DIR alone, e.g. dist/): opens zip, whl, jar, egg, tar, gz, tgz, bz2, tbz,
+tbz2, xz, txz, lzma and tlz archives recursively and also reads Latin-1, Windows-1252, UTF-16 and
+UTF-32 text. These suffixes and headers fail the scan: 7z, rar, zst, tzst, lz4, lz, lzo, z, br, cab,
+cpio, deb, rpm, ar. Other formats are not detected. Encoded terms (base64, hex, percent, escapes,
+entities) are NOT detected. Exit codes: 0 clean or not_run, 1 findings or errors, 2 usage error.
 """
 
 from __future__ import annotations
@@ -176,7 +169,7 @@ class Report:
 class Scanner:
     def __init__(self, terms: Sequence[str]) -> None:
         self.terms = [t for t in (_norm(term.strip()) for term in terms) if t]
-        self.total = self.local = self.members = self.redactions = 0
+        self.total = self.local = self.members = self.entries = 0
         self.deadline = time.monotonic() + MAX_SECONDS
 
     # budget
@@ -235,14 +228,11 @@ class Scanner:
     def name_hit(self, name: str) -> bool:
         return bool(self.text_hits(name))
 
-    def named(self, rep: Report, name: str, prefix: str = "") -> str:
-        """Return a printable name; a matching name is recorded and shown as a placeholder."""
-        if not self.name_hit(name):
-            return prefix + name
-        self.redactions += 1
-        shown = f"{prefix}<redacted-{self.redactions}>"
-        rep.hit(shown)
-        return shown
+    def check_name(self, rep: Report, name: str, label: str) -> str:
+        """Record a hit when a name matches. Only the numbered label is shown, never the name."""
+        if self.name_hit(name):
+            rep.hit(label)
+        return label
 
     def scan_text_blob(self, rep: Report, loc: str, data: bytes) -> None:
         """Repository content: strict UTF-8 text only, anything else blocks the scan."""
@@ -308,7 +298,7 @@ class Scanner:
                 rep.hit(f"{loc} (archive comment)")
             for info in archive.infolist():
                 self._count_member()
-                shown = self.named(rep, info.filename, f"{loc}!")
+                shown = self.check_name(rep, info.filename, f"{loc}!member #{self.members}")
                 if info.comment and self.bytes_hits(info.comment, legacy=True):
                     rep.hit(f"{shown} (comment)")
                 if info.flag_bits & 0x1:
@@ -320,7 +310,7 @@ class Scanner:
         with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as archive:
             for info in archive:
                 self._count_member()
-                shown = self.named(rep, info.name, f"{loc}!")
+                shown = self.check_name(rep, info.name, f"{loc}!member #{self.members}")
                 if info.linkname and self.name_hit(info.linkname):
                     rep.hit(f"{shown} (link target)")
                 if info.isfile():
@@ -333,19 +323,30 @@ class Scanner:
             dirs[:] = sorted(d for d in dirs if d not in SKIP_ANYWHERE)
             for entry in [*dirs, *sorted(files)]:
                 path = Path(current) / entry
-                shown = self.named(rep, path.relative_to(root).as_posix())
+                self.entries += 1
+                relative = path.relative_to(root).as_posix()
+                shown = self.check_name(rep, relative, f"entry #{self.entries}")
                 self._scan_entry(
-                    rep, path, shown, lambda p, s, e=entry: self._build_file(rep, p, s, e)
+                    rep,
+                    path,
+                    shown,
+                    lambda data, s=shown, e=entry: self.scan_blob(rep, s, e, data, 0),
                 )
 
-    def _build_file(self, rep: Report, path: Path, shown: str, entry: str) -> None:
-        self.begin()
-        data = path.read_bytes()
-        self.charge(len(data))
-        self.scan_blob(rep, shown, entry, data, 0)
+    def scan_worktree(self, rep: Report, repo: Path) -> None:
+        """Scan the files git would commit: tracked, plus untracked and not ignored."""
+        listing = git_safe.run(repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+        for number, raw in enumerate(filter(None, listing.split(b"\0")), 1):
+            name = os.fsdecode(raw)  # shown as its number in `git ls-files`, never by name
+            path = repo / name
+            if path.is_symlink() or path.exists():  # a tracked file deleted from disk is dirty
+                shown = self.check_name(rep, name, f"file #{number}")
+                self._scan_entry(
+                    rep, path, shown, lambda data, s=shown: self.scan_text_blob(rep, s, data)
+                )
 
     def _scan_entry(
-        self, rep: Report, path: Path, shown: str, handle: Callable[[Path, str], None]
+        self, rep: Report, path: Path, shown: str, scan: Callable[[bytes], None]
     ) -> None:
         try:
             info = path.lstat()
@@ -357,30 +358,12 @@ class Scanner:
             elif info.st_size > MAX_OBJECT:
                 rep.error(shown, "file too large to scan")
             else:
-                handle(path, shown)
+                self.begin()
+                data = path.read_bytes()
+                self.charge(len(data))
+                scan(data)
         except OSError as exc:
             rep.error(shown, f"unreadable ({type(exc).__name__})")
-
-    # repository mode
-
-    def scan_worktree(self, rep: Report, repo: Path) -> None:
-        """Scan the files git would commit: tracked, plus untracked and not ignored."""
-        listing = git_safe.run(repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
-        for raw in listing.split(b"\0"):
-            if not raw:
-                continue
-            name = os.fsdecode(raw)
-            path = repo / name
-            if not path.is_symlink() and not path.exists():
-                continue  # tracked but deleted: git status reports it
-            shown = self.named(rep, name)
-            self._scan_entry(rep, path, shown, lambda p, s: self._text_file(rep, p, s))
-
-    def _text_file(self, rep: Report, path: Path, shown: str) -> None:
-        self.begin()
-        data = path.read_bytes()
-        self.charge(len(data))
-        self.scan_text_blob(rep, shown, data)
 
     def scan_git(
         self,
@@ -395,8 +378,8 @@ class Scanner:
         """Scan the history reachable from the given object IDs (already resolved by the caller)."""
         git_safe.require_complete_history(repo)
         if messages:
-            for name in names:
-                self.named(rep, name, "ref name ")
+            for number, name in enumerate(names, 1):
+                self.check_name(rep, name, f"ref #{number}")
         roots: list[str] = []
         tags: list[str] = []
         for tip in tips:
@@ -436,7 +419,7 @@ class Scanner:
             if (tree, prefix) in visited:
                 continue
             visited.add((tree, prefix))
-            for name, mode, sha in trees.get(tree, ()):
+            for number, (name, mode, sha) in enumerate(trees.get(tree, ()), 1):
                 steps += 1
                 if steps % 1000 == 0:
                     self.tick()
@@ -445,7 +428,7 @@ class Scanner:
                 path = prefix + name
                 if path not in checked:
                     checked.add(path)
-                    self.named(rep, path, "history path ")
+                    self.check_name(rep, path, f"history path: tree {tree[:8]} entry #{number}")
                 if mode == b"40000":
                     stack.append((sha, path + "/"))
 
@@ -504,7 +487,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             if git_mode:
                 if args.tip:
                     tips = [git_safe.check_tip(root, tip) for tip in args.tip]
-                    names = [git_safe.resolve_ref(root, ref).ref for ref in args.ref]
+                    names = [git_safe.check_ref_name(root, ref) for ref in args.ref]
                 elif args.ref:
                     resolved = [git_safe.resolve_ref(root, ref) for ref in args.ref]
                     tips, names = [r.tip for r in resolved], [r.ref for r in resolved]
@@ -529,12 +512,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"private-terms: FAILED ({len(report.findings)} locations, {len(report.errors)} errors)"
         )
         return 1
-    scope = ["folder" if build_output else "working tree"]
-    if args.history:
-        scope.append("history")
-    if args.commit_messages:
-        scope.append("commit and tag metadata")
-    print(f"private-terms: passed ({', '.join(scope)})")
+    print("private-terms: passed")
     return 0
 
 

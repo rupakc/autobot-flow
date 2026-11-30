@@ -36,7 +36,8 @@ is in `docs/superpowers/plans/`. The project is pre-release.
   coverage, private-term scan.
 - `make prepush [REFS="main refs/tags/v0.1.0"]` (runs `scripts/prepush.py`): runs the real
   gitleaks tests first; needs a clean tree and complete local history; scans the resolved IDs of
-  the listed branches/tags for private terms and, twice, for secrets (see CONTRIBUTING.md).
+  the listed branches/tags for private terms and for secrets under five file names (see CONTRIBUTING.md;
+  reviewed false positives live in `.gitleaks-reviewed.toml`, every entry needs owner review).
   Every file must be UTF-8 text. Never put a ref into a shell command line. Push exactly the
   printed IDs: `git push origin <object-id>:<full-destination-ref>`.
 

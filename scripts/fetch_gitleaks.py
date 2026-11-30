@@ -20,6 +20,24 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 VERSION = "8.30.1"
+
+# Reviewed together with VERSION (CONTRIBUTING.md, "Upgrading gitleaks"). Raising VERSION without
+# updating this block fails a test. That test is offline, so it proves only that the two were edited
+# together; it cannot fetch the upstream config or check the hash.
+REVIEWED = {
+    "version": "8.30.1",
+    "default_config_sha256": "e163e53b9e7e8a8511e77271e2b323ed057759542a6d988258afe3a1fa329caf",
+    "rules": 222,
+    # The only default rules with a `path` condition. prepush.py scans every chunk under a name that
+    # fits each, and refuses key-store paths: pkcs12-file looks at the name only.
+    "path_rules": {
+        "freemius-secret-key": r"(?i)\.php$",
+        "hashicorp-tf-password": r"(?i)\.(?:tf|hcl)$",
+        "kubernetes-secret-yaml": r"(?i)\.ya?ml$",
+        "nuget-config-password": r"(?i)nuget\.config$",
+        "pkcs12-file": r"(?i)(?:^|\/)[^\/]+\.p(?:12|fx)$",
+    },
+}
 BASE_URL = "https://github.com/gitleaks/gitleaks/releases/download"
 
 # platform -> (release asset, SHA-256 of that asset)

@@ -102,7 +102,7 @@ def test_output_never_contains_the_term(run_script: RunScript, work: Path) -> No
     result = run_script("--path", str(work))
     assert result.returncode == 1
     assert FAKE_TERM not in (result.stdout + result.stderr).lower()
-    assert "notes.txt:2" in result.stdout
+    assert "entry #1:2" in result.stdout and "notes.txt" not in result.stdout
 
 
 def test_clean_tree_passes(run_script: RunScript, work: Path) -> None:
@@ -148,7 +148,8 @@ def test_finds_term_in_filename_and_redacts_it(run_script: RunScript, work: Path
     (work / f"dir-{FAKE_TERM.upper()}").mkdir()
     result = run_script("--path", str(work))
     assert_found(result)
-    assert "redacted" in result.stdout
+    assert "FOUND entry #1" in result.stdout and "FOUND entry #2" in result.stdout
+    assert "notes" not in result.stdout.lower()  # names are never printed
 
 
 def test_finds_term_inside_wheel(run_script: RunScript, work: Path) -> None:
@@ -191,8 +192,8 @@ def test_finds_term_in_renamed_zip_and_gzip(run_script: RunScript, work: Path) -
     (work / "other.bin").write_bytes(gzip.compress(FAKE_TERM.encode()))
     result = run_script("--path", str(work))
     assert_found(result)
-    assert "innocent.txt" in result.stdout
-    assert "other.bin" in result.stdout
+    assert "entry #1" in result.stdout and "entry #2" in result.stdout
+    assert "innocent" not in result.stdout and "other.bin" not in result.stdout
 
 
 def test_finds_term_in_nested_archives(run_script: RunScript, work: Path) -> None:
@@ -224,8 +225,8 @@ def test_corrupt_content_with_archive_magic_fails(run_script: RunScript, work: P
     (work / "x.dat").write_bytes(b"PK\x03\x04" + b"\x00" * 40)
     (work / "y.dat").write_bytes(b"\x1f\x8b" + b"\x00" * 40)
     result = run_script("--path", str(work))
-    assert_error(result, "x.dat")
-    assert "y.dat" in result.stdout
+    assert_error(result, "ERROR entry #1")
+    assert "entry #2" in result.stdout and "y.dat" not in result.stdout
 
 
 @pytest.mark.parametrize("magic", [b"7z\xbc\xaf\x27\x1c", b"Rar!\x1a\x07\x00", b"\x28\xb5\x2f\xfd"])
@@ -264,8 +265,8 @@ def test_finds_term_in_tar_link_target_and_zip_comment(run_script: RunScript, wo
     (work / "commented.zip").write_bytes(zbuf.getvalue())
     result = run_script("--path", str(work))
     assert_found(result)
-    assert "links.tar" in result.stdout
-    assert "commented.zip" in result.stdout
+    assert "entry #1" in result.stdout and "entry #2" in result.stdout
+    assert "links.tar" not in result.stdout and "commented.zip" not in result.stdout
 
 
 @pytest.mark.skipif(os.name == "nt", reason="symlinks need privileges on Windows")
@@ -277,7 +278,7 @@ def test_finds_term_in_symlink_target_without_following(run_script: RunScript, w
     (work / "dirlink").symlink_to(outside, target_is_directory=True)
     result = run_script("--path", str(work))
     assert_found(result)
-    assert "link" in result.stdout
+    assert "(link target)" in result.stdout
     assert "f.txt" not in result.stdout  # the target directory is not followed
 
 
@@ -305,8 +306,8 @@ def test_finds_term_in_binary_files_but_not_in_encoded_text(
     (work / "enc.txt").write_text(base64.b64encode(FAKE_TERM.encode()).decode(), encoding="utf-8")
     result = run_script("--path", str(work))
     assert_found(result)
-    assert "blob.bin" in result.stdout
-    assert "enc.txt" not in result.stdout  # base64 is a documented limit
+    assert "entry #1" in result.stdout
+    assert "entry #2" not in result.stdout  # enc.txt: base64 is a documented limit
 
 
 def test_build_output_mode_skips_only_git_and_pycache(run_script: RunScript, work: Path) -> None:
@@ -442,7 +443,7 @@ def test_branch_name_with_term_is_found(run_script: RunScript, repo: Path, git: 
     git("branch", f"{FAKE_TERM}-feature")
     result = run_script("--path", str(repo), "--commit-messages")
     assert_found(result)
-    assert "redacted" in result.stdout
+    assert "ref #" in result.stdout and "feature" not in result.stdout  # ref names are not printed
 
 
 @pytest.mark.parametrize("ref", ["nope", "refs/heads/nope", "-x", "--all", ""])
@@ -507,8 +508,9 @@ def test_finds_non_ascii_term_in_legacy_encodings(
     (work / "utf8.txt").write_bytes("ACM\u00c9-INTERNE\n".encode())
     result = run_script("--path", str(work))
     assert_found(result, term="acm\u00e9-interne")
-    for name in ("latin1.txt", "cp1252.txt", "utf8.txt"):
-        assert name in result.stdout
+    for number in (1, 2, 3):  # cp1252.txt, latin1.txt, utf8.txt in sorted order
+        assert f"entry #{number}" in result.stdout
+    assert ".txt" not in result.stdout
 
 
 def test_odd_text_does_not_crash(run_script: RunScript, work: Path) -> None:

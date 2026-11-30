@@ -1,0 +1,11 @@
+# Reviewed false positives of the pre-push secret scan (scripts/prepush.py).
+# An entry excuses findings only when the full blob ID, the exact rule ID and the exact number of
+# distinct findings in that blob all match; otherwise every finding of that blob and rule blocks.
+# It never applies to commit or tag objects, file or ref names, and never skips scanning a blob.
+# No secret values, paths, patterns or wildcards. The owner or controller must review every entry.
+
+[[finding]]
+blob = "23ba424edfc693d96a4118d1806306392780dc1e"
+rule = "nuget-config-password"
+count = 1
+reason = "Test code builds a random fake value when it runs; there is no stored secret."

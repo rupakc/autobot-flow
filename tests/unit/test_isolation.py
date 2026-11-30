@@ -61,7 +61,7 @@ def test_hostile_environment_cannot_reach_another_repository(
     subprocess.run(["git", "-C", str(victim), "commit", "-q", "-m", "first"], check=True, env=env)
     before = _head(victim)
 
-    hostile = dict(os.environ)
+    hostile = {k: v for k, v in os.environ.items() if k not in ("USER", "LOGNAME", "USERNAME")}
     hostile.update(
         GIT_DIR=str(victim / ".git"),
         GIT_WORK_TREE=str(victim),

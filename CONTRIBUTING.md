@@ -40,45 +40,73 @@ clone or alternates), and the working tree must be clean.
 Then `scripts/prepush.py` resolves each ref once and gives the same object IDs to every scan:
 
 1. private terms: working tree, every file version, path, commit, author and tag message, and ref
-   names (`scripts/check_private_terms.py`);
-2. secrets, history: `gitleaks git` over the resolved commits with real paths (so path-based rules
-   apply). gitleaks' `N commits scanned` line must equal `git rev-list --count`. This proves the
-   expected commits were walked; it does not prove file content was read.
-3. secrets, objects: every blob, commit and tag object is cut into overlapping text chunks (48 KiB
-   with 12 KiB overlap, so any secret under 8 KiB lies wholly inside one chunk), each with a neutral
-   name and first line and a unique fake token on its last line. gitleaks must report exactly one
-   finding per fake token (so the whole chunk was read) and nothing else, and its `scanned ~N bytes`
-   figure must equal the size of the chunks written. In gitleaks 8.30.1 that figure is the total
-   size of the files it treated as scannable; files it skips by type are left out, so a skip makes
-   the figure too small. The fake tokens are what prove the content was read.
+   names (`scripts/check_private_terms.py`). It never prints file, archive-member or ref names.
+2. secrets: every blob, commit and tag object, every tree's file names and the ref names are cut
+   into overlapping text chunks (48 KiB with 12 KiB overlap, so a secret under 8 KiB lies wholly
+   inside one chunk; a longer one can be missed). Each chunk is written under five neutral names
+   (`.txt`, `.php`, `.tf`, `.yaml` and `nuget.config` in its own folder) and scanned by one run of the
+   pinned gitleaks. Only five default rules have a path condition and these names satisfy four of
+   them; the fifth, `pkcs12-file`, looks at the name only, so any path ending in `.p12` or `.pfx`
+   (any case) fails the check. Every chunk file has a neutral first line and ends with a filler line
+   and a unique fake token. gitleaks must report exactly one finding for each fake token, so every
+   chunk was read to its end under every name, and nothing else; its byte count must equal the
+   size of the files written. In gitleaks 8.30.1 that count excludes files skipped by type, so it
+   cannot prove content was read; the tokens do.
 
-Both gitleaks scans ignore `gitleaks:allow` comments and redact matches. `.gitleaksignore` and any
-`.gitleaks.toml` other than `extend = { useDefault = true }` are rejected. At the end the refs are
-resolved again; any that moved fail the check. Only the IDs that were scanned are printed. Push
-exactly those, because a later check cannot cover a ref that moves afterwards:
+`gitleaks:allow` comments are ignored and matches are redacted. `.gitleaksignore` and any
+`.gitleaks.toml` other than `extend = { useDefault = true }` are rejected. The history is not scanned
+with `gitleaks git`: it hides renames and `-U0` context and counts commits differently from Git.
+At the end the refs are resolved again; any that moved fail the check. Only the IDs that were
+scanned are printed. Push exactly those, because a later check cannot cover a ref that moves
+afterwards:
 
     git push origin <object-id>:<full-destination-ref>
 
 For an annotated tag use the tag object's ID. The script never pushes. Refs that were not listed
-(other branches, tags) are not scanned, so do not push them.
+(other branches, tags) are not scanned, so do not push them. The first run downloads a pinned
+gitleaks release into `.tools/` and checks its SHA-256. The tests that use it fail (they never skip)
+if it cannot be obtained, also in `make check` and CI. `make check` and `make prepush` run pytest
+without `PYTEST_ADDOPTS` or `PYTEST_PLUGINS` so a leftover setting cannot skip tests.
 
-The first run downloads a pinned gitleaks release into `.tools/` and checks its SHA-256. The tests
-that use it fail (they never skip) if it cannot be obtained, also in `make check` and CI.
+### Reviewed findings
+
+`.gitleaks-reviewed.toml` lists confirmed false positives. Each entry names a full blob ID, one rule ID,
+the exact number of distinct findings in that blob and a reason; no values, paths, patterns or
+wildcards. Findings are counted once each by position in the original blob (overlapping chunks and
+the five names repeat them); two different findings are never merged because their positions
+differ. An entry applies only if blob, rule and count all match; otherwise every finding of that blob
+and rule blocks, and so do other rules in the same blob. An entry whose blob is reachable but no
+longer has exactly that many findings is a stale entry and fails the check. Entries never apply to
+commit or tag objects, file or ref names or the fake tokens, never skip scanning a blob, and have no
+effect if the blob is not reachable from the scanned refs. The file must be well formed (no
+duplicates, unknown fields, bad IDs, counts below 1 or empty reasons). **The owner or controller must
+review every new entry.** The scan prints how many reviewed findings it used, nothing else.
+
+### Upgrading gitleaks
+
+1. Read the new release's `config/gitleaks.toml`; compute its SHA-256 and list the rules with a
+   `path` condition (`tomllib.load(...)`, `[r["id"] for r in rules if "path" in r]`).
+2. If the path rules changed, change `NAMES` in `scripts/prepush.py` so a name satisfies each of them
+   (or refuse the path like `.p12`), and add a test with the exact rule ID.
+3. Update `VERSION`, `CHECKSUMS` (from the release's `checksums.txt`) and the `REVIEWED` block in
+   `scripts/fetch_gitleaks.py` together. `test_reviewed_defaults_travel_with_the_pinned_version`
+   fails if `VERSION` and `REVIEWED["version"]` differ. That test is offline: it proves only that the
+   two were edited together, not that the hash is right; step 1 is the review.
 
 ## What the scanners do not catch
 
 - Private terms: base64, hex, percent, escape and entity encodings are not decoded; neither are
   terms split by other characters, other ciphers, or text inside images. Objects not reachable from
   the scanned refs (reflog, stash) are not scanned.
-- Secrets: a secret longer than 8 KiB can span chunks; compressed archives and images are refused,
-  not opened. A run that is killed with SIGKILL leaves its private temporary folder behind; SIGINT
+- Secrets: a match that spans more than the 12 KiB overlap (or any secret over 8 KiB) can be missed;
+  compressed archives and images are refused, not opened; obfuscated secrets are not found. A run that is killed with SIGKILL leaves its private temporary folder behind; SIGINT
   and SIGTERM remove it.
 - Build output (`check_private_terms.py --path dist/`): this mode opens zip, whl, jar, egg, tar,
   gz, tgz, bz2, tbz, tbz2, xz, txz, lzma and tlz, and reads Latin-1, Windows-1252, UTF-16 and
   UTF-32 text. These archive suffixes and headers fail the scan instead: 7z, rar, zst, tzst, lz4,
   lz, lzo, z, br, cab, cpio, deb, rpm and ar. Any other format is not detected.
 - Limits (reaching one fails the scan): 64 MiB per file version or archive expansion, 1 GiB read in
-  one run, 900 seconds, 10,000 archive members, 5 nested archive levels, 1,000,000 paths in history.
+  one term scan, 128 MiB of object data in one secret scan (it is written five times), 900 seconds, 10,000 archive members, 5 nested archive levels, 1,000,000 paths in history.
 
 ## Continuous integration
 

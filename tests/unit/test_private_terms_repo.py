@@ -246,3 +246,67 @@ def test_missing_git_is_an_error(
     monkeypatch.setenv("PATH", str(repo))  # no git here
     with pytest.raises(gs.GitError):
         gs.run(repo, "status")
+
+
+# --- names are never printed (F6) ---------------------------------------------------------------
+
+
+def test_no_file_or_ref_name_is_ever_printed(
+    run_script: RunScript, repo: Path, git: Git, cfg: Path
+) -> None:
+    secret_name = "ghp_" + "Ab3" * 12
+    (cfg / "terms.txt").write_text("marker-term\n", encoding="utf-8")
+    (repo / f"{secret_name}.bin").write_bytes(b"\x00\x01 binary")  # not text
+    (repo / f"{secret_name}.txt").write_text("has marker-term inside\n", encoding="utf-8")
+    (repo / "dir").mkdir()
+    (repo / "dir" / f"{secret_name}-marker-term.txt").write_text("fine\n", encoding="utf-8")
+    commit(git, "named after a token")
+    git("branch", f"topic-{secret_name}-marker-term")
+    result = _scan(run_script, repo)
+    assert result.returncode == 1
+    assert secret_name not in result.stdout + result.stderr
+    assert "topic-" not in result.stdout and "dir/" not in result.stdout
+    for label in ("ERROR file #", "FOUND file #", "FOUND ref #", "history path: tree"):
+        assert label in result.stdout, label
+
+
+def test_color_ui_always_does_not_break_the_scan(
+    run_script: RunScript, repo: Path, git: Git
+) -> None:
+    (repo / "a.txt").write_text("fine\n", encoding="utf-8")
+    commit(git, "ok")
+    git("config", "color.ui", "always")
+    result = _scan(run_script, repo)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_tip_mode_checks_the_ref_name_without_resolving_it(
+    run_script: RunScript, repo: Path, git: Git
+) -> None:
+    (repo / "a.txt").write_text("fine\n", encoding="utf-8")
+    commit(git, "ok")
+    tip = git("rev-parse", "HEAD")
+    args = ("--path", str(repo), *REPO_ARGS, "--tip", tip)
+    assert run_script(*args, "--ref", "refs/heads/not-there").returncode == 0  # a name only
+    assert run_script(*args, "--ref", "main").returncode == 2  # not a full ref name
+    assert run_script(*args, "--ref", "refs/remotes/o/x").returncode == 2
+
+
+def test_a_missing_ref_that_looks_like_a_describe_name_is_not_resolved(
+    run_script: RunScript, repo: Path, git: Git
+) -> None:
+    (repo / "a.txt").write_text("fine\n", encoding="utf-8")
+    commit(git, "ok")
+    sha = git("rev-parse", "HEAD")
+    assert _scan(run_script, repo, "--ref", f"refs/heads/gone-1-g{sha}").returncode == 2
+
+
+def test_alternates_are_refused_by_the_term_scan(
+    run_script: RunScript, repo: Path, git: Git
+) -> None:
+    (repo / "a.txt").write_text("fine\n", encoding="utf-8")
+    commit(git, "ok")
+    alternates = repo / ".git" / "objects" / "info" / "alternates"
+    alternates.parent.mkdir(exist_ok=True)
+    alternates.write_text("/nonexistent\n", encoding="utf-8")
+    assert _scan(run_script, repo).returncode == 2

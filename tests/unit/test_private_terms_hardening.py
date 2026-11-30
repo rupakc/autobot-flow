@@ -80,7 +80,7 @@ def test_slash_term_in_working_tree_path(run_script: RunScript, work: Path, cfg:
     (work / "acme" / "widgets" / "x.txt").write_text("clean\n", encoding="utf-8")
     result = run_script("--path", str(work))
     assert_found(result, term=SLASH)
-    assert "redacted" in result.stdout
+    assert "entry #" in result.stdout and "widgets" not in result.stdout
 
 
 def test_slash_term_in_history_path_even_when_blob_has_another_path(
@@ -106,13 +106,13 @@ def test_slash_term_in_archive_member_and_ref_name(
     commit(git, "ok")
     result = run_script("--path", str(repo))
     assert_found(result, term=SLASH)
-    assert "a.zip" not in result.stdout or "widgets" not in result.stdout
+    assert "a.zip" not in result.stdout and "widgets" not in result.stdout
     (repo / "a.zip").unlink()
     commit(git, "drop")
     git("branch", "acme/widgets-topic")
     result = run_script("--path", str(repo), "--commit-messages")
     assert_found(result, term=SLASH)
-    assert "ref name" in result.stdout
+    assert "ref #" in result.stdout
 
 
 def test_redaction_is_not_a_guessable_hash(run_script: RunScript, work: Path) -> None:
@@ -249,15 +249,15 @@ def test_term_crossing_a_chunk_boundary_is_found(pt: ModuleType, work: Path) -> 
     (work / "wide.bin").write_bytes(b"\x00" * (chunk - 6) + wide + b"\x00" * 10)
     findings, errors = _scan(pt, work)
     expect(not errors, "no errors")
-    for name in ("split-3", "split-1", "split0", "split1", "wide"):
-        expect(any(name in f for f in findings), f"finding for {name}")
+    expect(len(findings) == 5, "one finding for each of the five files")
+    expect(not any("split" in f or "wide" in f for f in findings), "names are not printed")
 
 
 def test_line_numbers_continue_across_chunks(pt: ModuleType, work: Path) -> None:
     text = "ok\n" * (pt.CHUNK // 3 + 5) + FAKE_TERM + "\nend\n"
     (work / "big.txt").write_text(text, encoding="utf-8")
     findings, _ = _scan(pt, work)
-    expect(findings == [f"big.txt:{pt.CHUNK // 3 + 6}"], "exact line number")
+    expect(findings == [f"entry #1:{pt.CHUNK // 3 + 6}"], "exact line number")
 
 
 def test_decompression_bomb_stops_early_and_cheaply(

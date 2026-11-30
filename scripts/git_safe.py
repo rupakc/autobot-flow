@@ -33,29 +33,26 @@ class Resolved:
 
 
 def clean_env(base: Mapping[str, str] | None = None) -> dict[str, str]:
-    env = {k: v for k, v in (os.environ if base is None else base).items()}
-    for key in [k for k in env if k.startswith("GIT_")]:
-        del env[key]
+    env = {
+        k: v for k, v in (os.environ if base is None else base).items() if not k.startswith("GIT_")
+    }
     env["GIT_NO_REPLACE_OBJECTS"] = "1"
     env["GIT_CONFIG_NOSYSTEM"] = "1"
+    env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="color.ui", GIT_CONFIG_VALUE_0="never")
     return env
 
 
-def _git(repo: Path, *args: str, stdin: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
+def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
     try:
         return subprocess.run(
-            ["git", "-C", str(repo), *args],
-            input=stdin,
-            capture_output=True,
-            check=False,
-            env=clean_env(),
+            ["git", "-C", str(repo), *args], capture_output=True, check=False, env=clean_env()
         )
     except OSError as exc:
         raise GitError(f"git {args[0]} failed ({type(exc).__name__})") from exc
 
 
-def run(repo: Path, *args: str, stdin: bytes | None = None) -> bytes:
-    done = _git(repo, *args, stdin=stdin)
+def run(repo: Path, *args: str) -> bytes:
+    done = _git(repo, *args)
     if done.returncode:
         raise GitError(f"git {args[0]} failed")
     return done.stdout
@@ -83,6 +80,16 @@ def require_complete_history(repo: Path) -> None:
         raise GitError("partial clones are not supported: the full history is required")
 
 
+def check_ref_name(repo: Path, name: str) -> str:
+    """A full ref under refs/heads/ or refs/tags/ with a plain name (no revision syntax)."""
+    if (
+        not name.startswith(("refs/heads/", "refs/tags/"))
+        or _git(repo, "check-ref-format", name).returncode
+    ):
+        raise GitError("a ref name must be a plain full name under refs/heads/ or refs/tags/")
+    return name
+
+
 def resolve_ref(repo: Path, name: str) -> Resolved:
     """Resolve a branch or tag once. A short name must match exactly one of the two."""
     if not name or name.startswith("-"):
@@ -95,14 +102,14 @@ def resolve_ref(repo: Path, name: str) -> Resolved:
     for candidate in full:
         if _git(repo, "check-ref-format", candidate).returncode:
             raise GitError("a ref must be a plain branch or tag name, not a revision expression")
-    found = [c for c in full if _git(repo, "rev-parse", "--verify", "--quiet", c).returncode == 0]
+    found = [c for c in full if _git(repo, "show-ref", "--verify", "--quiet", c).returncode == 0]
     if len(found) > 1:
         raise GitError("ambiguous: a branch and a tag share this name; use the full ref")
     if not found:
         raise GitError("a ref to scan does not exist as a branch or tag (unborn?)")
-    tip = run(repo, "rev-parse", "--verify", "--quiet", found[0]).decode().strip()
+    tip = run(repo, "rev-parse", "--verify", found[0]).decode().strip()
     try:
-        commit = run(repo, "rev-parse", "--verify", "--quiet", f"{found[0]}^{{commit}}")
+        commit = run(repo, "rev-parse", "--verify", f"{found[0]}^{{commit}}")
     except GitError as exc:
         raise GitError("a ref to scan must lead to a commit") from exc
     return Resolved(found[0], tip, commit.decode().strip())
@@ -118,10 +125,6 @@ def all_refs(repo: Path) -> list[tuple[str, str]]:
     """Every ref as (full name, object ID)."""
     out = run(repo, "for-each-ref", "--format=%(refname) %(objectname)").decode("utf-8", "replace")
     return [tuple(line.rsplit(" ", 1)) for line in out.split("\n") if line]  # type: ignore[misc]
-
-
-def commit_count(repo: Path, commits: Sequence[str]) -> int:
-    return int(run(repo, "rev-list", "--count", "--full-history", *commits))
 
 
 def rev_list_objects(repo: Path, tips: Sequence[str]) -> list[str]:

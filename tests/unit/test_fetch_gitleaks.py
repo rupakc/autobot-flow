@@ -155,3 +155,37 @@ def test_main_reports_failure_with_exit_code(
 ) -> None:
     assert fg.main(["--tools-dir", str(tmp_path)], system="Plan9", machine="mips") == 2
     assert "unsupported" in capsys.readouterr().err
+
+
+def test_reviewed_defaults_travel_with_the_pinned_version(fg: ModuleType) -> None:
+    """Offline: proves VERSION and the reviewed block were edited together, nothing more.
+
+    It cannot fetch the upstream default config, so it cannot check that config's hash; the
+    upgrade steps in CONTRIBUTING.md are what review it."""
+    reviewed = fg.REVIEWED
+    assert reviewed["version"] == fg.VERSION, "review the new default config, then update REVIEWED"
+    assert re.fullmatch(r"[0-9a-f]{64}", reviewed["default_config_sha256"])
+    assert set(reviewed["path_rules"]) == {
+        "freemius-secret-key",
+        "hashicorp-tf-password",
+        "kubernetes-secret-yaml",
+        "nuget-config-password",
+        "pkcs12-file",
+    }
+    assert reviewed["rules"] == 222
+
+
+def test_scan_names_satisfy_every_reviewed_path_rule() -> None:
+    import re as regex
+
+    from support import load_script
+
+    pp = load_script("prepush")
+    fg = load_script("fetch_gitleaks")
+    names = [template.format("c00000001") for template in pp.NAMES]
+    for rule, pattern in fg.REVIEWED["path_rules"].items():
+        if rule != "pkcs12-file":  # name only: refused in the tree, never scanned
+            assert any(regex.search(pattern, name) for name in names), rule
+        else:
+            assert not any(regex.search(pattern, name) for name in names)
+    assert pp.KEY_STORES == (".p12", ".pfx")

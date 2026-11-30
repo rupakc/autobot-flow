@@ -1,7 +1,7 @@
 .PHONY: check prepush
 
 check:
-	uv run ruff format --check . && uv run ruff check . && uv run mypy --strict src && uv run lint-imports && uv run pytest --cov && uv run python scripts/check_private_terms.py
+	uv run ruff format --check . && uv run ruff check . && uv run mypy --strict src && uv run lint-imports && env -u PYTEST_ADDOPTS -u PYTEST_PLUGINS uv run pytest --cov && uv run python scripts/check_private_terms.py
 
 # Run before every push, on a clean tree. The branches or tags to push come from REFS (space
 # separated full refs or short names, e.g. make prepush REFS="main refs/tags/v0.1.0"); the default
@@ -14,5 +14,5 @@ export REFS
 # The real gitleaks tests run first (REFS removed from their environment); if they fail,
 # nothing is scanned and nothing passes.
 prepush:
-	@env -u REFS uv run pytest -q -m gitleaks -p no:cacheprovider
+	@env -u REFS -u PYTEST_ADDOPTS -u PYTEST_PLUGINS uv run pytest -q -m gitleaks -p no:cacheprovider
 	@uv run python scripts/prepush.py

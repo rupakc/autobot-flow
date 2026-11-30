@@ -32,6 +32,8 @@ def isolate() -> None:
     home = tempfile.mkdtemp(prefix="abf-test-home-")
     atexit.register(shutil.rmtree, home, ignore_errors=True)
     os.environ.update(
+        USER="tester",  # pytest asks for a user name, and the OS lookup is blocked below
+        LOGNAME="tester",
         HOME=home,
         USERPROFILE=home,
         XDG_CONFIG_HOME=home,

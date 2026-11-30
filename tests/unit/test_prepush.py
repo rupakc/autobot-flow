@@ -97,7 +97,7 @@ def test_clean_repository_passes_and_prints_only_the_scanned_ids(
     head = git("rev-parse", "HEAD")
     expect(code == 0, "clean repo passes")
     assert f"scanned {head} (commit {head})" in out
-    assert "history scan: passed (1 commits)" in out and "object scan: passed" in out
+    assert "object scan: passed" in out
     assert "refs/heads/main" not in out
 
 
@@ -176,22 +176,6 @@ def test_file_type_headers_cannot_hide_a_token(
     expect(leak_found(code, out, token), "token after a file-type header found")
 
 
-@pytest.mark.parametrize("name", ["NuGet.Config", "secret.yaml"])
-def test_path_based_rules_run_against_historical_paths(
-    prepush: Prepush, repo: Path, git: Git, name: str
-) -> None:
-    if name == "NuGet.Config":
-        text = '<add key="ClearTextPassword" value="' + fake_token()[4:24] + '" />\n'
-    else:
-        secret = base64.b64encode(os.urandom(24)).decode()
-        text = f"apiVersion: v1\nkind: Secret\ndata:\n  p: {secret}\n"
-    add(repo, git, f"sub/{name}", text)
-    git("mv", f"sub/{name}", "renamed.txt")
-    commit(git, "rename away")
-    code, _ = secrets_only(prepush, repo)
-    expect(code == 1, "path-based rule fires on the old path")
-
-
 @pytest.mark.parametrize("offset", [0, 8191, 49151, 100_000, 124_961, 124_979, 124_997, 130_000])
 def test_tokens_at_long_line_offsets_are_found(
     prepush: Prepush, repo: Path, git: Git, offset: int
@@ -240,7 +224,7 @@ def test_empty_small_and_duplicate_files_pass_and_are_counted_once(
     code, out = secrets_only(prepush, repo)
     expect(code == 0, "passes")
     # commit, tree (file names), three distinct blobs (empty, small, dup) and the ref names
-    assert "object scan: passed (6 chunks of 5 objects and ref names)" in out
+    assert "object scan: passed (6 chunks x 5 names, 5 objects and ref names)" in out
 
 
 # --- the object scan proves it read everything ----------------------------------------------
@@ -311,7 +295,7 @@ def test_a_token_is_found_at_positions_around_every_chunk_boundary(
                 )
     out = tmp_path / "objects"
     out.mkdir()
-    manifest = pp.write_chunks(out, blobs.items())
+    manifest = pp.write_chunks(out, ((k, "blob", v) for k, v in blobs.items()))
     done = subprocess.run(
         [str(gitleaks_bin), "dir", "--redact", "--no-banner", "--ignore-gitleaks-allow",
          "--exit-code", "2", "--report-format", "json", "--report-path", str(tmp_path / "r.json"),
@@ -321,7 +305,7 @@ def test_a_token_is_found_at_positions_around_every_chunk_boundary(
     assert done.returncode == 2
     leaks = {name: 0 for name in blobs}
     for f in json.loads((tmp_path / "r.json").read_text(encoding="utf-8")):
-        chunk = manifest[Path(f["File"]).name]
+        chunk = manifest[Path(os.path.relpath(f["File"], out)).as_posix()]
         if not (f["RuleID"] == pp.CANARY_RULE and f["StartLine"] == chunk.canary_line):
             leaks[chunk.object_id] += 1
     missed = [name for name, count in leaks.items() if count == 0]
@@ -360,17 +344,10 @@ def test_gitleaks_failures_and_silent_runs_fail(
 
 
 @posix_only
-def test_wrong_commit_count_fails(prepush: Prepush, repo: Path, git: Git, tmp_path: Path) -> None:
-    add(repo, git, "a.txt", "fine\n")
-    add(repo, git, "b.txt", "fine\n")
-    body = "import sys; print('1 commits scanned.', file=sys.stderr)"
-    code, out = prepush(repo, "main", "--gitleaks-only", binary=_fake_gitleaks(tmp_path, body))
-    expect(code == 1 and "expected commits" in out, "commit count mismatch fails")
-
-
-@posix_only
 @pytest.mark.parametrize(
-    "sig", [None, signal.SIGINT, signal.SIGTERM], ids=["failure", "sigint", "sigterm"]
+    "sig",
+    [None, signal.SIGINT, signal.SIGTERM, signal.SIGHUP],
+    ids=["failure", "sigint", "sigterm", "sighup"],
 )
 def test_plaintext_chunk_files_are_private_and_always_removed(
     repo: Path, git: Git, tmp_path: Path, terms_env: dict[str, str], sig: int | None
@@ -382,12 +359,12 @@ def test_plaintext_chunk_files_are_private_and_always_removed(
     started = tmp_path / "started"
     body = (
         "import os, stat, sys, time\n"
-        "if sys.argv[1] == 'git':\n"
-        "    print('1 commits scanned.', file=sys.stderr); sys.exit(0)\n"
-        "d = sys.argv[-1]\n"
-        "modes = [oct(stat.S_IMODE(os.stat(d).st_mode))]\n"
-        "modes += [oct(stat.S_IMODE(os.stat(os.path.join(d, f)).st_mode)) for f in os.listdir(d)]\n"
-        f"open({str(record)!r}, 'w').write(' '.join(modes))\n"
+        "modes = []\n"
+        "for base, dirs, files in os.walk(sys.argv[-1]):\n"
+        "    modes += [('d', stat.S_IMODE(os.stat(base).st_mode))]\n"
+        "    paths = [os.path.join(base, f) for f in files]\n"
+        "    modes += [('f', stat.S_IMODE(os.stat(p).st_mode)) for p in paths]\n"
+        f"open({str(record)!r}, 'w').write(repr(modes))\n"
         f"open({str(started)!r}, 'w').write('x')\n"
         f"time.sleep({0 if sig is None else 60})\n"
         "sys.exit(3)\n"
@@ -406,9 +383,10 @@ def test_plaintext_chunk_files_are_private_and_always_removed(
         proc.send_signal(sig)
     proc.communicate(timeout=60)
     assert proc.returncode != 0
-    modes = record.read_text(encoding="utf-8").split()
-    expect(modes[0] == "0o700" and len(modes) > 1, "folder is private")
-    expect(all(m == "0o600" for m in modes[1:]), "files are private")
+    modes = eval(record.read_text(encoding="utf-8"))
+    expect(len(modes) > 10, "folders and files were written")
+    expect(all(m == 0o700 for kind, m in modes if kind == "d"), "folders are private")
+    expect(all(m == 0o600 for kind, m in modes if kind == "f"), "files are private")
     expect(list(scratch.iterdir()) == [], "temporary folder removed")
 
 
@@ -424,16 +402,13 @@ def test_gitleaks_receives_safe_flags_and_a_clean_environment(
         f"open({str(record)!r}, 'a').write(' '.join(sys.argv[1:]) + '|' + "
         "str(sorted(k for k in os.environ if k.startswith('GITLEAKS_'))) + "
         "os.environ.get('GIT_NO_REPLACE_OBJECTS', '?') + '\\n')\n"
-        "print('1 commits scanned.', file=sys.stderr)\n"
     )
     prepush(repo, "main", "--gitleaks-only", binary=_fake_gitleaks(tmp_path, body))
-    lines = record.read_text(encoding="utf-8").splitlines()
-    assert lines[0].split()[0] == "git" and lines[1].split()[0] == "dir"
-    for line in lines:
-        for flag in ("--redact", "--ignore-gitleaks-allow", "--no-banner", "--config"):
-            assert flag in line
-        assert "--gitleaks-ignore-path" in line and line.endswith("|[]1")
-    assert "-m --text --full-history" in lines[0]
+    (line,) = record.read_text(encoding="utf-8").splitlines()  # one run covers every name
+    assert line.split()[0] == "dir"
+    for flag in ("--redact", "--ignore-gitleaks-allow", "--no-banner", "--config"):
+        assert flag in line
+    assert "--gitleaks-ignore-path" in line and line.endswith("|[]1")
 
 
 # --- config -----------------------------------------------------------------------------------
@@ -527,40 +502,65 @@ def test_lightweight_annotated_and_nested_tags_are_scanned_by_id(
     expect(leak_found(code, out, token), "the nested tag's message is scanned")
 
 
-def test_ref_moved_away_and_back_between_scans_still_prints_the_scanned_ids(
+def _move_ref_during(
+    pp: ModuleType, git: Git, monkeypatch: pytest.MonkeyPatch, target: str, back: str | None
+) -> None:
+    """Wrap the real scan functions: the ref sits on `target` for the whole of each scan."""
+
+    def wrap(real: Callable[..., object]) -> Callable[..., object]:
+        def moved(*args: object, **kwargs: object) -> object:
+            git("update-ref", "refs/heads/main", target)
+            try:
+                return real(*args, **kwargs)
+            finally:
+                if back:
+                    git("update-ref", "refs/heads/main", back)
+
+        return moved
+
+    monkeypatch.setattr(pp, "scan_terms", wrap(pp.scan_terms))
+    monkeypatch.setattr(pp, "scan_objects", wrap(pp.scan_objects))
+
+
+def test_ref_moved_throughout_both_scans_and_restored_still_prints_the_scanned_ids(
     pp: ModuleType, prepush: Prepush, repo: Path, git: Git, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     add(repo, git, "a.txt", "clean\n")
     scanned = git("rev-parse", "HEAD")
-    add(repo, git, "b.txt", f"{fake_token()}\n", "leak")
+    add(repo, git, "b.txt", f"{fake_token()}\n{FAKE_TERM}\n", "leak")
     leak = git("rev-parse", "HEAD")
     git("reset", "-q", "--hard", scanned)
-
-    def race() -> None:
-        git("update-ref", "refs/heads/main", leak)  # a different commit during the scans...
-        git("update-ref", "refs/heads/main", scanned)  # ...and back again
-
-    monkeypatch.setattr(pp, "_between_scans", race)
-    code, out = secrets_only(prepush, repo)
-    expect(code == 0, "the scans used the original IDs, so the result is valid")
+    _move_ref_during(pp, git, monkeypatch, target=leak, back=scanned)
+    code, out = prepush(repo, "main")
+    expect(code == 0, "both scans used the original IDs, so the result is valid")
     assert f"scanned {scanned} (commit {scanned})" in out and leak not in out
 
 
-def test_ref_moved_or_deleted_during_the_scan_fails(
-    pp: ModuleType, prepush: Prepush, repo: Path, git: Git, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("change", ["moved", "deleted"])
+def test_ref_moved_or_deleted_after_the_scans_fails_the_final_check(
+    pp: ModuleType,
+    prepush: Prepush,
+    repo: Path,
+    git: Git,
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
 ) -> None:
     add(repo, git, "a.txt", "clean\n")
     first = git("rev-parse", "HEAD")
     add(repo, git, "b.txt", "more\n")
-    moves = [
-        lambda: git("update-ref", "refs/heads/work", first),
-        lambda: git("branch", "-D", "work"),
-    ]
-    for hook in moves:
-        git("branch", "-f", "work", "main")
-        monkeypatch.setattr(pp, "_between_scans", hook)
-        code, out = secrets_only(prepush, repo, "work")
-        expect((code == 1 and "moved" in out) or "does not exist" in out, "a moved ref fails")
+    git("branch", "work")
+    real = pp.scan_objects
+
+    def scan_then_change(*args: object, **kwargs: object) -> None:
+        real(*args, **kwargs)
+        if change == "moved":
+            git("update-ref", "refs/heads/work", first)
+        else:
+            git("branch", "-D", "work")
+
+    monkeypatch.setattr(pp, "scan_objects", scan_then_change)
+    code, out = secrets_only(prepush, repo, "work")
+    expect(code == 1 and ("moved" in out or "does not exist" in out), f"a {change} ref fails")
 
 
 def test_combined_evasions_merge_replace_odd_branch_binary_and_hostile_git_dir(
@@ -688,26 +688,34 @@ def test_the_gitleaks_fixture_fails_instead_of_skipping(monkeypatch: pytest.Monk
 
 
 def test_report_checks_reject_missing_extra_and_leaking_chunks(pp: ModuleType) -> None:
-    manifest = {"c0": pp.Chunk("a" * 40, 5, 10), "c1": pp.Chunk("b" * 40, 7, 10)}
+    out = Path("/x")
+    manifest = {"t/c0.txt": pp.Chunk("a" * 40, 5, 10), "t/c1.txt": pp.Chunk("b" * 40, 7, 10)}
 
     def finding(name: str, line: int, rule: str = "github-pat") -> dict[str, object]:
-        return {"File": f"/x/{name}", "StartLine": line, "RuleID": rule}
+        return {
+            "File": f"/x/{name}",
+            "StartLine": line,
+            "StartColumn": 2,
+            "EndLine": line,
+            "EndColumn": 9,
+            "RuleID": rule,
+        }
 
-    good = [finding("c0", 5), finding("c1", 7)]
-    pp.check_report(manifest, good)
+    good = [finding("t/c0.txt", 5), finding("t/c1.txt", 7)]
+    pp.check_report(out, manifest, good)
     for findings, text in (
         (good[:1], "did not read 1 of 2"),  # a chunk without its fake token
-        ([*good, finding("zzz", 1)], "not written"),
-        ([*good, finding("c0", 2)], "found 1 secrets"),  # a real finding in the first chunk
-        ([finding("c0", 5), finding("c1", 6)], "did not read 1 of 2"),  # the token moved lines
-        ([finding("c0", 5), finding("c1", 7, "other-rule")], "did not read 1 of 2"),
+        ([*good, finding("t/zzz", 1)], "not written"),
         (
-            [*good, finding("c1", 7)],
-            "did not read 1 of 2",
-        ),  # the token reported twice: not exactly one
+            [*good, finding("t/c0.txt", 2, "other-rule")],
+            r"rules \['other-rule'\]",
+        ),  # a real finding
+        ([finding("t/c0.txt", 5), finding("t/c1.txt", 6)], "did not read 1 of 2"),  # token moved
+        ([finding("t/c0.txt", 5), finding("t/c1.txt", 7, "x")], "did not read 1 of 2"),
+        ([*good, finding("t/c1.txt", 7)], "did not read 1 of 2"),  # reported twice
     ):
         with pytest.raises(pp.PrepushError, match=text):
-            pp.check_report(manifest, findings)
+            pp.check_report(out, manifest, findings)
 
 
 def test_limits_and_byte_count_mismatches_fail(
@@ -723,8 +731,15 @@ def test_limits_and_byte_count_mismatches_fail(
         expect(code == 1 and text in out, f"{name} fails")
         monkeypatch.undo()
         monkeypatch.setenv("REFS", "main")
-    original = pp.verify_written
-    monkeypatch.setattr(pp, "verify_written", lambda out, manifest: original(out, manifest) + 1)
+    original = pp.write_chunks
+
+    def lie(out: Path, objects: object) -> dict[str, object]:
+        manifest = original(out, objects)
+        first = next(iter(manifest))
+        manifest[first] = pp.Chunk(manifest[first].object_id, manifest[first].canary_line, 1)
+        return manifest
+
+    monkeypatch.setattr(pp, "write_chunks", lie)
     code, out = secrets_only(prepush, repo)
     expect(code == 1 and "different number of bytes" in out, "byte count mismatch fails")
 
@@ -801,4 +816,408 @@ def test_findings_are_summarised_without_file_names(prepush: Prepush, repo: Path
     add(repo, git, f"{named}.txt", f"key = {inside}\n")
     code, out = secrets_only(prepush, repo)
     expect(code == 1 and named not in out and inside not in out, "neither token is printed")
-    assert "secret: rule github-pat" in out
+    assert "rules ['github-pat']" in out
+
+
+# --- path-based rules: every blob is scanned under every name (F1, F4) ---------------------------
+
+
+def _freemius() -> str:
+    key = "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(29))
+    return f"<?php\nreturn ['secret_key' => 'sk_{key}'];\n"
+
+
+def _terraform() -> str:
+    word = "".join(secrets.choice(string.ascii_lowercase + string.digits) for _ in range(16))
+    return f'resource "x" "y" {{\n  administrator_login_password = "{word}"\n}}\n'
+
+
+def _kubernetes() -> str:
+    data = base64.b64encode(os.urandom(18)).decode()
+    return f"apiVersion: v1\nkind: Secret\nmetadata:\n  name: x\ndata:\n  password: {data}\n"
+
+
+def _nuget() -> str:
+    word = "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(20))
+    return "<add key=" + '"ClearText' + 'Password" ' + "value=" + f'"{word}"' + " />\n"
+
+
+CONTENT_RULES = {
+    "freemius-secret-key": _freemius,
+    "hashicorp-tf-password": _terraform,
+    "kubernetes-secret-yaml": _kubernetes,
+    "nuget-config-password": _nuget,
+}
+
+
+@pytest.mark.parametrize("rule", sorted(CONTENT_RULES))
+def test_each_path_rule_runs_on_a_blob_with_a_neutral_name(
+    prepush: Prepush, repo: Path, git: Git, rule: str
+) -> None:
+    """The exact rule fires although the real file is called notes.txt (checked by name only)."""
+    text = CONTENT_RULES[rule]()
+    add(repo, git, "notes.txt", text)
+    code, out = secrets_only(prepush, repo)
+    expect(code == 1 and f"'{rule}'" in out, f"{rule} fires")
+    expect(not any(line in out for line in text.splitlines() if len(line) > 12), "no content shown")
+
+
+@pytest.mark.parametrize(
+    ("rule", "real_name"),
+    [
+        ("nuget-config-password", "nuget.config"),
+        ("kubernetes-secret-yaml", "secret.yaml"),
+        ("hashicorp-tf-password", "main.tf"),
+        ("freemius-secret-key", "plugin.php"),
+    ],
+)
+def test_renaming_a_file_into_a_path_rule_name_cannot_hide_its_content(
+    prepush: Prepush, repo: Path, git: Git, rule: str, real_name: str
+) -> None:
+    add(repo, git, "other.txt", "one\n")
+    add(repo, git, "notes.txt", CONTENT_RULES[rule]())
+    git("mv", "notes.txt", real_name)  # a pure rename: the diff shows no content
+    (repo / "other.txt").write_text("two\n", encoding="utf-8")
+    commit(git, "rename and edit another file")
+    git("rm", "-q", real_name)
+    commit(git, "delete it again")
+    code, out = secrets_only(prepush, repo)
+    expect(code == 1 and f"'{rule}'" in out, f"{rule} fires on a renamed file")
+
+
+def test_a_kubernetes_secret_split_over_two_commits_is_found(
+    prepush: Prepush, repo: Path, git: Git
+) -> None:
+    add(repo, git, "secret.yaml", "apiVersion: v1\nkind: Secret\nmetadata:\n  name: x\ndata:\n")
+    with (repo / "secret.yaml").open("a", encoding="utf-8") as handle:
+        handle.write(f"  password: {base64.b64encode(os.urandom(18)).decode()}\n")
+    commit(git, "add the value (a -U0 diff has no header)")
+    code, out = secrets_only(prepush, repo)
+    expect(code == 1 and "'kubernetes-secret-yaml'" in out, "split secret found")
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "keystore-a.p12",
+        "KEYSTORE-b.PFX",
+        "keydir/keystore-c.P12",
+        "keystore-d.pfx/e.txt",
+        "keydir2/.p12",
+    ],
+)
+def test_key_store_paths_are_refused_without_printing_them(
+    prepush: Prepush, repo: Path, git: Git, name: str
+) -> None:
+    add(repo, git, name, "text, not a real key store\n")
+    git("rm", "-rq", name.split("/")[0])
+    commit(git, "removed again, still in history")
+    code, out = secrets_only(prepush, repo)
+    expect(code == 1 and ".p12 or .pfx" in out, "key-store paths are refused")
+    expect("keystore" not in out.lower() and "keydir" not in out, "the name is not printed")
+
+
+def _ordinary_changes(repo: Path, git: Git) -> None:
+    from support import ROOT
+
+    for name in (
+        "README.md",
+        "uv.lock",
+        "pyproject.toml",
+        ".github/workflows/ci.yml",
+        "CONTRIBUTING.md",
+    ):
+        target = repo / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes((ROOT / name).read_bytes())
+    (repo / ".env.example").write_text("DB_HOST=localhost\nAPI_KEY=\n", encoding="utf-8")
+    commit(git, "real project files")
+    git("mv", "README.md", "readme.md")
+    commit(git, "pure rename")
+    git("rm", "-q", "readme.md")
+    commit(git, "delete a whole file")
+    (repo / "pkg").mkdir()
+    (repo / "pkg" / "__init__.py").write_text("", encoding="utf-8")
+    commit(git, "empty __init__.py only")
+    (repo / "pkg" / "run.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+    commit(git, "script")
+    git("update-index", "--chmod=+x", "pkg/run.sh")
+    git("commit", "-q", "-m", "mode-only change")
+    git("commit", "-q", "--allow-empty", "-m", "empty commit")
+    git("checkout", "-q", "-b", "side")
+    add(repo, git, "side.txt", "side\n")
+    git("checkout", "-q", "main")
+    add(repo, git, "main.txt", "main\n")
+    git("merge", "-q", "side", "--no-edit")
+
+
+def test_ordinary_changes_are_never_blocked(prepush: Prepush, repo: Path, git: Git) -> None:
+    """Renames, deletions, empty files, mode changes, empty commits, merges, project files."""
+    add(repo, git, "start.txt", "start\n")
+    _ordinary_changes(repo, git)
+    code, out = prepush(repo, "main")
+    expect(code == 0, "none of these is a finding or a block")
+    assert "private-terms: passed" in out and "object scan: passed" in out
+
+
+@pytest.mark.parametrize("ending", ["API_KEY=\n", "password:\n\n", "secret =\n\n", "token =\n\n"])
+def test_files_that_end_with_an_empty_assignment_are_not_false_alarms(
+    prepush: Prepush, repo: Path, git: Git, ending: str
+) -> None:
+    add(repo, git, ".env.example", f"HOST=localhost\n{ending}")
+    code, _ = secrets_only(prepush, repo)
+    expect(code == 0, "the fake token is not read as the value")
+    add(repo, git, ".env.example", f"HOST=localhost\n{ending}{fake_token()}\n", "now a real key")
+    code, _ = secrets_only(prepush, repo)
+    expect(code == 1, "a real key after the same ending is still found")
+
+
+def test_a_missing_ref_that_looks_like_a_describe_name_fails(
+    prepush: Prepush, repo: Path, git: Git
+) -> None:
+    add(repo, git, "a.txt", "fine\n")
+    sha = git("rev-parse", "HEAD")
+    code, out = secrets_only(prepush, repo, f"refs/heads/gone-1-g{sha}")
+    expect(code == 1 and "does not exist" in out, "not resolved as a commit ID")
+
+
+def test_color_ui_always_does_not_block_a_clean_repository(
+    prepush: Prepush, repo: Path, git: Git
+) -> None:
+    add(repo, git, "a.txt", "fine\n")
+    git("config", "color.ui", "always")
+    code, _ = prepush(repo, "main")
+    expect(code == 0, "git is run without colour")
+
+
+def test_names_are_not_printed_by_the_full_run(prepush: Prepush, repo: Path, git: Git) -> None:
+    named = fake_token()
+    add(repo, git, f"{named}.bin", b"\x00\x01 binary")
+    git("branch", f"topic-{named}")
+    code, out = prepush(repo, "main")
+    expect(code == 1 and named not in out, "neither the file name nor the branch name is printed")
+    code, out = prepush(repo, f"topic-{named}")
+    expect(named not in out, "a secret-looking ref name is not echoed")
+
+
+# --- reviewed findings (exact blob, rule and count) ----------------------------------------
+
+REASON = "Test code builds a random fake value when it runs; there is no stored secret."
+
+
+def _entry(
+    blob: str, rule: str = "nuget-config-password", count: int = 1, reason: str = REASON
+) -> str:
+    return f'[[finding]]\nblob = "{blob}"\nrule = "{rule}"\ncount = {count}\nreason = "{reason}"\n'
+
+
+def _reviewed_repo(
+    repo: Path, git: Git, text: str, *, count: int = 1, rule: str = "nuget-config-password"
+) -> str:
+    """Commit a blob that triggers one rule, then a reviewed-findings file naming it."""
+    (repo / "case.txt").write_text(text, encoding="utf-8")
+    commit(git, "the reviewed blob")
+    blob = git("rev-parse", "HEAD:case.txt")
+    (repo / pp_REVIEWED).write_text(_entry(blob, rule, count), encoding="utf-8")
+    commit(git, "review it")
+    return blob
+
+
+pp_REVIEWED = ".gitleaks-reviewed.toml"
+
+
+def test_an_exact_reviewed_entry_excuses_exactly_those_findings(
+    prepush: Prepush, repo: Path, git: Git
+) -> None:
+    _reviewed_repo(repo, git, _nuget())
+    code, out = secrets_only(prepush, repo)
+    expect(code == 0 and "reviewed findings used: 1" in out, "one reviewed finding is excused")
+    assert "case.txt" not in out
+
+
+def test_a_reviewed_blob_is_still_scanned_for_everything_else(
+    prepush: Prepush, repo: Path, git: Git
+) -> None:
+    token = fake_token()
+    _reviewed_repo(repo, git, _nuget() + f"{token}\n")
+    code, out = secrets_only(prepush, repo)
+    expect(code == 1 and token not in out and "github-pat" in out, "another rule in it blocks")
+
+
+def test_an_edited_blob_is_no_longer_excused(prepush: Prepush, repo: Path, git: Git) -> None:
+    _reviewed_repo(repo, git, _nuget())
+    (repo / "case.txt").write_text(_nuget() + "# edited\n", encoding="utf-8")  # a new blob
+    commit(git, "edit")
+    code, out = secrets_only(prepush, repo)
+    expect(code == 1 and "nuget-config-password" in out, "the new blob blocks")
+
+
+def test_a_different_rule_is_not_excused(prepush: Prepush, repo: Path, git: Git) -> None:
+    _reviewed_repo(repo, git, _nuget(), rule="kubernetes-secret-yaml")
+    code, out = secrets_only(prepush, repo)
+    expect(code == 1 and "nuget-config-password" in out, "the entry names another rule")
+
+
+def test_two_findings_where_the_entry_allows_one_block_both(
+    prepush: Prepush, repo: Path, git: Git
+) -> None:
+    _reviewed_repo(repo, git, _nuget() + "second\n" + _nuget())
+    code, out = secrets_only(prepush, repo)
+    expect(code == 1 and "nuget-config-password" in out, "two findings, one allowed: blocked")
+
+
+def test_zero_findings_where_the_entry_allows_one_is_a_stale_entry(
+    prepush: Prepush, repo: Path, git: Git
+) -> None:
+    _reviewed_repo(repo, git, "nothing to find here\n")
+    code, out = secrets_only(prepush, repo)
+    expect(code == 1 and "no longer matches" in out, "a stale entry blocks")
+
+
+def test_an_entry_for_an_unreachable_blob_has_no_effect(
+    prepush: Prepush, repo: Path, git: Git
+) -> None:
+    add(repo, git, "a.txt", "fine\n")
+    other = hashlib_blob("not in this repository\n")
+    (repo / pp_REVIEWED).write_text(_entry(other), encoding="utf-8")
+    commit(git, "review something that is not here")
+    code, out = secrets_only(prepush, repo)
+    expect(code == 0 and "reviewed findings used: 0" in out, "no effect")
+
+
+def hashlib_blob(text: str) -> str:
+    import hashlib
+
+    data = text.encode()
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def test_the_same_text_in_a_commit_message_still_blocks(
+    prepush: Prepush, repo: Path, git: Git
+) -> None:
+    text = _nuget()
+    _reviewed_repo(repo, git, text)
+    git("commit", "-q", "--allow-empty", "-m", "message\n\n" + text)
+    code, out = secrets_only(prepush, repo)
+    expect(code == 1 and "nuget-config-password" in out, "entries never apply to commits")
+
+
+def test_an_entry_never_excuses_a_tree_that_holds_a_file_name(
+    prepush: Prepush, repo: Path, git: Git
+) -> None:
+    token = fake_token()
+    add(repo, git, f"{token}.txt", "fine\n")
+    old_tree = git("rev-parse", "HEAD^{tree}")  # its names list holds the token
+    git("rm", "-q", f"{token}.txt")
+    (repo / pp_REVIEWED).write_text(_entry(old_tree, "github-pat"), encoding="utf-8")
+    commit(git, "drop the file and try to excuse the old tree")
+    code, out = secrets_only(prepush, repo)
+    expect(code == 1 and token not in out and "github-pat" in out, "names are never excused")
+
+
+def test_an_entry_never_excuses_a_commit_object(prepush: Prepush, repo: Path, git: Git) -> None:
+    text = _nuget()
+    add(repo, git, "a.txt", "fine\n")
+    git("commit", "-q", "--allow-empty", "-m", "message\n\n" + text)
+    old_commit = git("rev-parse", "HEAD")
+    (repo / pp_REVIEWED).write_text(_entry(old_commit), encoding="utf-8")
+    commit(git, "try to excuse the commit above")
+    code, out = secrets_only(prepush, repo)
+    expect(code == 1 and "nuget-config-password" in out, "commit objects are never excused")
+
+
+def test_five_names_are_scanned_for_every_chunk(pp: ModuleType, tmp_path: Path) -> None:
+    manifest = pp.write_chunks(tmp_path, [("x" * 40, "blob", b"text\n")])
+    assert sorted(manifest) == [
+        "nuget/c00000000/nuget.config",
+        "php/c00000000.php",
+        "tf/c00000000.tf",
+        "txt/c00000000.txt",
+        "yaml/c00000000.yaml",
+    ]
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "not toml [",
+        "unknown = 1\n",
+        f"[[finding]]\nblob = 'short'\nrule = 'x-y'\ncount = 1\nreason = '{REASON}'\n",
+        f"[[finding]]\nblob = '{'A' * 40}'\nrule = 'x-y'\ncount = 1\nreason = '{REASON}'\n",
+        f"[[finding]]\nblob = '{'a' * 40}'\nrule = 'x-y'\ncount = 0\nreason = '{REASON}'\n",
+        f"[[finding]]\nblob = '{'a' * 40}'\nrule = 'x-y'\ncount = true\nreason = '{REASON}'\n",
+        f"[[finding]]\nblob = '{'a' * 40}'\nrule = 'x-y'\ncount = '1'\nreason = '{REASON}'\n",
+        f"[[finding]]\nblob = '{'a' * 40}'\nrule = 'x-y'\ncount = 1\nreason = '  '\n",
+        f"[[finding]]\nblob = '{'a' * 40}'\nrule = '*'\ncount = 1\nreason = '{REASON}'\n",
+        f"[[finding]]\nblob = '{'a' * 40}'\nrule = 'x-y'\ncount = 1\nreason = 'r'\npath = 'a'\n",
+        f"[[finding]]\nblob = '{'a' * 40}'\nrule = 'x-y'\ncount = 1\n",
+        "finding = 3\n",
+    ],
+    ids=[
+        "broken-toml",
+        "unknown-key",
+        "short-id",
+        "uppercase-id",
+        "count-zero",
+        "count-bool",
+        "count-string",
+        "empty-reason",
+        "wildcard-rule",
+        "unknown-field",
+        "missing-reason",
+        "not-a-list",
+    ],
+)
+def test_a_malformed_reviewed_file_fails_the_scan(
+    prepush: Prepush, repo: Path, git: Git, content: str
+) -> None:
+    add(repo, git, pp_REVIEWED, content)
+    code, out = secrets_only(prepush, repo)
+    expect(code == 1 and "gitleaks-reviewed" in out, "a broken file blocks")
+
+
+def test_a_duplicate_entry_fails_the_scan(prepush: Prepush, repo: Path, git: Git) -> None:
+    entry = _entry("a" * 40)
+    add(repo, git, pp_REVIEWED, entry + entry)
+    code, out = secrets_only(prepush, repo)
+    expect(code == 1 and "duplicate" in out, "a duplicate entry blocks")
+
+
+def test_findings_are_counted_once_across_overlapping_chunks_and_names(
+    pp: ModuleType, prepush: Prepush, repo: Path, git: Git
+) -> None:
+    """One secret that sits in the overlap of two chunks is one finding, not two."""
+    line = _nuget()
+    filler = "x" * 100 + "\n"
+    head = filler * ((pp.CHUNK_BYTES - pp.OVERLAP_BYTES + 1000) // len(filler))
+    text = head + line + filler * 400  # inside the overlap of the first and second chunk
+    assert (
+        pp.chunk_spans(text.encode())[1][0]
+        < len(head.encode())
+        < pp.chunk_spans(text.encode())[0][1]
+    )
+    _reviewed_repo(repo, git, text)
+    code, out = secrets_only(prepush, repo)
+    expect(code == 0 and "reviewed findings used: 1" in out, "counted once")
+
+
+def test_two_different_findings_are_not_merged(
+    pp: ModuleType, prepush: Prepush, repo: Path, git: Git
+) -> None:
+    text = _nuget() + "x\n" * 5 + _nuget()
+    _reviewed_repo(repo, git, text, count=2)
+    code, out = secrets_only(prepush, repo)
+    expect(code == 0 and "reviewed findings used: 2" in out, "two different findings count twice")
+
+
+def test_a_finding_on_a_chunk_that_starts_mid_line_keeps_its_position(
+    pp: ModuleType, prepush: Prepush, repo: Path, git: Git
+) -> None:
+    """A long first line makes the second chunk start mid-line; the finding must still match."""
+    assert pp.chunk_spans(("é" * 20_000).encode() + b" " * 70 + b"x\n" * 20_000)[1][0] < 40_000
+    line = _nuget().rstrip("\n")
+    # one huge first line; the secret lies in the overlap, so both chunks see it (chunk 2 mid-line)
+    text = "é" * 20_000 + " " + line + "\n" + "x\n" * 20_000
+    _reviewed_repo(repo, git, text)
+    code, out = secrets_only(prepush, repo)
+    expect(code == 0 and "reviewed findings used: 1" in out, "position adjusted for the shift")
