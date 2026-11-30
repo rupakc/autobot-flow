@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import traceback
 from collections.abc import Callable
 from decimal import Decimal
@@ -31,7 +32,7 @@ def _yaml_error(path: Path) -> FlowError:
     return e.value
 
 
-# --- the smallest configs -------------------------------------------------------------------
+# --- the smallest configs ---------------------------------------------------------------------
 
 
 def test_goal_only_defaults(write: Write) -> None:
@@ -63,7 +64,7 @@ def test_empty_prose_is_a_config_error(write: Write, name: str) -> None:
 
 def test_prose_with_control_characters_is_rejected(write: Write) -> None:
     err = _config_error(write("flow.md", "Sort\x00 reports"))
-    assert (err.problems[0].code, err.problems[0].path) == ("E_VALUE", "goal")
+    assert err.problems[0].code == "E_CONFIG"
 
 
 def test_prose_must_be_utf8(write: Write) -> None:
@@ -120,7 +121,7 @@ def test_digest_ignores_file_layout_but_sees_content(write: Write) -> None:
     assert digest(a.model_dump(mode="json")) != digest(c.model_dump(mode="json"))
 
 
-# --- the brief's cases ----------------------------------------------------------------------
+# --- the brief's cases ------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -197,7 +198,8 @@ def test_bad_money(write: Write, raw: str, code: str) -> None:
 def test_bad_budget_fields(write: Write, line: str, code: str) -> None:
     err = _config_error(write("autobot.yaml", f"goal: x\nbudget: {{{line}}}"))
     assert err.problems[0].code == code
-    assert err.problems[0].path == "budget." + line.split(":")[0]
+    expected = "<unknown>" if code == "E_UNKNOWN_FIELD" else line.split(":")[0]
+    assert err.problems[0].path == "budget." + expected
 
 
 def test_zero_budget_means_none_allowed(write: Write) -> None:
@@ -206,7 +208,7 @@ def test_zero_budget_means_none_allowed(write: Write) -> None:
     assert (b.usd, b.minutes, b.tokens, b.model_calls, b.actions) == (Decimal(0), 0, 0, 0, 0)
 
 
-# --- named fields ----------------------------------------------------------------------------
+# --- named fields -----------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("label", ["supervised", "semi-autonomous", "fully-autonomous"])
@@ -225,7 +227,7 @@ def test_custom_autonomy_label_must_be_defined(write: Write) -> None:
 
 def test_custom_label_cannot_redefine_a_builtin(write: Write) -> None:
     err = _config_error(write("autobot.yaml", "goal: x\nlabels: {supervised: {low: run}}"))
-    assert [(p.code, p.path) for p in err.problems] == [("E_VALUE", "labels.supervised")]
+    assert [(p.code, p.path) for p in err.problems] == [("E_VALUE", "labels.<key>")]
 
 
 @pytest.mark.parametrize(
@@ -243,9 +245,9 @@ def test_custom_label_cannot_redefine_a_builtin(write: Write) -> None:
         ("name: ''", "E_VALUE", "name"),
         ("name: 5", "E_TYPE", "name"),
         ("autonomy: off", "E_TYPE", "autonomy"),
-        ("inputs: {emails: 5}", "E_TYPE", "inputs.emails"),
+        ("inputs: {emails: 5}", "E_TYPE", "inputs.<key>"),
         ("inputs: [a]", "E_TYPE", "inputs"),
-        ("models: {default: true}", "E_TYPE", "models.default"),
+        ("models: {default: true}", "E_TYPE", "models.<key>"),
         ("evaluation: [a, 5]", "E_TYPE", "evaluation[1]"),
         ("evaluation: a", "E_TYPE", "evaluation"),
         ("rules: {a: 1}", "E_TYPE", "rules"),
@@ -253,7 +255,7 @@ def test_custom_label_cannot_redefine_a_builtin(write: Write) -> None:
         ("labels: [a]", "E_TYPE", "labels"),
         ("scenarios: [1]", "E_TYPE", "scenarios[0]"),
         ("verification: {allow_model_checks: 'yes'}", "E_TYPE", "verification.allow_model_checks"),
-        ("verification: {allow: true}", "E_UNKNOWN_FIELD", "verification.allow"),
+        ("verification: {allow: true}", "E_UNKNOWN_FIELD", "verification.<unknown>"),
         ("verification: true", "E_TYPE", "verification"),
         ("budget: 5", "E_TYPE", "budget"),
     ],
@@ -268,8 +270,14 @@ def test_problems_come_in_stable_field_order(write: Write) -> None:
     first = _config_error(write("autobot.yaml", text))
     second = _config_error(write("autobot.yaml", text))
     assert first.problems == second.problems
-    # model fields in declaration order, then unknown fields in file order
-    assert [p.path for p in first.problems] == ["version", "name", "budget.actions", "zzz", "aaa"]
+    # model fields in declaration order, then unknown fields
+    assert [p.path for p in first.problems] == [
+        "version",
+        "name",
+        "budget.actions",
+        "<unknown>",
+        "<unknown>",
+    ]
 
 
 def test_autonomy_label_check_runs_once_the_fields_are_valid(write: Write) -> None:
@@ -300,7 +308,7 @@ def test_top_level_must_be_a_mapping(write: Write) -> None:
         assert (err.problems[0].code, err.problems[0].path) == ("E_TYPE", "")
 
 
-# --- files ----------------------------------------------------------------------------------
+# --- files ------------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("body", ["", "  \n", "# only a comment\n", "---\n", "null\n", "~"])
@@ -348,7 +356,7 @@ def test_utf8_handling(write: Write) -> None:
         load_config(twice)
 
 
-# --- YAML meaning ---------------------------------------------------------------------------
+# --- YAML meaning -----------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -434,8 +442,8 @@ def test_text_that_only_looks_like_yaml_syntax_is_fine(write: Write) -> None:
         "d": "12:30pm",
         "e": "1.2.3",
     }
-    assert load_yaml(write("b.yaml", "a: 1e3\nb: 0.5\nc: -1.5e+3\nd: +7\ne: .5\n")) == {
-        "a": "1e3",
+    assert load_yaml(write("b.yaml", "a: 1e\nb: 0.5\nc: -1.5e+3\nd: +7\ne: .5\n")) == {
+        "a": "1e",
         "b": 0.5,
         "c": -1500.0,
         "d": 7,
@@ -512,7 +520,7 @@ def test_non_text_keys_are_type_errors(write: Write) -> None:
         err = _yaml_error(write("a.yaml", f"{key}: x\n"))
         assert [(p.code, p.path) for p in err.problems] == [("E_TYPE", "")]
     err = _yaml_error(write("b.yaml", "a:\n  1: x\n"))
-    assert [(p.code, p.path) for p in err.problems] == [("E_TYPE", "a")]
+    assert [(p.code, p.path) for p in err.problems] == [("E_TYPE", "<key>")]
     for text in ("? [a, b]\n: x", "? {a: b}\n: x", "? - a\n: x"):
         err = _yaml_error(write("c.yaml", text))
         assert err.problems[0].code == "E_TYPE"
@@ -522,13 +530,13 @@ def test_non_text_keys_are_type_errors(write: Write) -> None:
 @pytest.mark.parametrize(
     "text,path",
     [
-        ("a: 1\na: 2", "a"),
-        ("a: 1\n'a': 2", "a"),
-        ('a: 1\n"a": 2', "a"),
-        ("{a: 1, a: 2}", "a"),
-        ("b:\n  c: 1\n  c: 2", "b.c"),
-        ("b:\n  - x: 1\n    x: 2", "b[0].x"),
-        ("b:\n  - 1\n  - {x: 1, y: {z: 1, z: 2}}", "b[1].y.z"),
+        ("a: 1\na: 2", "<key>"),
+        ("a: 1\n'a': 2", "<key>"),
+        ('a: 1\n"a": 2', "<key>"),
+        ("{a: 1, a: 2}", "<key>"),
+        ("b:\n  c: 1\n  c: 2", "<key>.<key>"),
+        ("b:\n  - x: 1\n    x: 2", "<key>[0].<key>"),
+        ("b:\n  - 1\n  - {x: 1, y: {z: 1, z: 2}}", "<key>[1].<key>.<key>"),
     ],
 )
 def test_duplicate_keys_at_every_level(write: Write, text: str, path: str) -> None:
@@ -562,7 +570,7 @@ def test_multiline_flow_and_comments_load(write: Write) -> None:
     assert load_yaml(write("a.yaml", text)) == {"rules": [{"id": "a", "when": {"x": [1, 2]}}]}
 
 
-# --- no leaked values -----------------------------------------------------------------------
+# --- no leaked values -------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -622,16 +630,14 @@ def test_workflow_config_can_be_built_directly() -> None:
         WorkflowConfig(goal="x", budget={"actions": "1"})  # type: ignore[arg-type]
 
 
-def test_forms_pyyaml_reads_as_text_stay_text(write: Write) -> None:
-    # YAML 1.2 would read 0o10 as eight, but PyYAML (1.1) reads it as text. It stays text, so a
-    # number field rejects it with E_TYPE and a text field keeps it as written.
-    assert load_yaml(write("a.yaml", "a: 0o10\nb: 1e3\nc: 0.5e3\n")) == {
-        "a": "0o10",
-        "b": "1e3",
-        "c": "0.5e3",
-    }
-    err = _config_error(write("b.yaml", "goal: x\nbudget: {actions: 0o10}"))
-    assert [(p.code, p.path) for p in err.problems] == [("E_TYPE", "budget.actions")]
+def test_forms_pyyaml_reads_as_text_are_rejected_unquoted(write: Write) -> None:
+    # YAML 1.2 would read 0o10 as eight and 1e3 as a number, but PyYAML (1.1) reads them as
+    # text. Unquoted, they are unclear, so they are refused; quoted, they stay text.
+    for text in ("0o10", "1e3", "0.5e3"):
+        assert _yaml_error(write("a.yaml", f"a: {text}\n")).problems[0].code == "E_YAML"
+        assert load_yaml(write("b.yaml", f'a: "{text}"\n')) == {"a": text}
+    err = _config_error(write("c.yaml", "goal: x\nbudget: {actions: 0o10}"))
+    assert [(p.code, p.path) for p in err.problems] == [("E_YAML", "<key>.<key>")]
 
 
 @pytest.mark.parametrize("exc", [ValueError(SECRET), OverflowError(SECRET), RecursionError(SECRET)])
@@ -645,3 +651,317 @@ def test_unexpected_parser_failures_become_flow_errors(
     err = _yaml_error(write("a.yaml", "goal: x"))
     assert err.problems[0].code == "E_YAML"
     assert SECRET not in "".join(traceback.format_exception(err))
+
+
+# --- fix round 1 ------------------------------------------------------------------------------
+
+HIDDEN = {
+    "NEL": "\u0085",
+    "line separator": "\u2028",
+    "paragraph separator": "\u2029",
+    "bare CR": "\r",
+    "NUL": "\x00",
+    "bell": "\x07",
+    "escape": "\x1b",
+    "DEL": "\x7f",
+    "C1 control": "\u009f",
+    "arabic letter mark": "\u061c",
+    "LRM": "\u200e",
+    "RLM": "\u200f",
+    "LRE": "\u202a",
+    "RLE": "\u202b",
+    "PDF": "\u202c",
+    "LRO": "\u202d",
+    "RLO": "\u202e",
+    "LRI": "\u2066",
+    "RLI": "\u2067",
+    "FSI": "\u2068",
+    "PDI": "\u2069",
+}
+
+
+@pytest.mark.parametrize("name", sorted(HIDDEN))
+def test_hidden_line_and_direction_characters_are_rejected(write: Write, name: str) -> None:
+    char = HIDDEN[name]
+    for body in (
+        f"goal: x # note{char}autonomy: fully-autonomous\n",
+        f"goal: x\n# comment {char} text\nautonomy: supervised\n",
+        f"goal: caf{char}e\n",
+        f"{char}goal: x\n",
+        f"goal: x{char}",
+    ):
+        err = _config_error(write("autobot.yaml", body))
+        assert [p.code for p in err.problems] == ["E_YAML"], (name, body)
+        assert "line" in err.problems[0].message
+        assert err.__context__ is None
+    err = _config_error(write("flow.md", f"Sort {char} reports"))
+    assert [p.code for p in err.problems] == ["E_CONFIG"]
+    assert _yaml_error(write("b.yaml", f"a: {char}")).problems[0].code == "E_YAML"
+
+
+def test_crlf_and_tab_are_allowed(write: Write) -> None:
+    assert load_yaml(write("a.yaml", 'a: 1\r\nb: "x\ty"\r\n')) == {"a": 1, "b": "x\ty"}
+    assert load_config(write("flow.md", "One.\r\nTwo.\tdone\r\n")).goal == "One.\r\nTwo.\tdone"
+
+
+def test_the_comment_attack_is_stopped_with_the_line_number(write: Write) -> None:
+    err = _config_error(write("a.yaml", "goal: x\n# fine\ngoal2: y # note\u2028autonomy: z\n"))
+    assert err.problems[0].message.endswith("(line 3)")
+
+
+@pytest.mark.parametrize("name", sorted(HIDDEN))
+def test_escapes_in_quoted_text_are_still_allowed_for_free_text(write: Write, name: str) -> None:
+    code = ord(HIDDEN[name])
+    escape = f"\\u{code:04x}" if code > 0xFF else f"\\x{code:02x}"
+    path = write("a.yaml", f'goal: "a{escape}b"\n')
+    if re.search("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]", HIDDEN[name]):
+        err = _config_error(path)  # plain control characters are never goals
+        assert [(p.code, p.path) for p in err.problems] == [("E_VALUE", "goal")]
+    else:
+        assert load_config(path).goal == f"a{HIDDEN[name]}b"
+
+
+@pytest.mark.parametrize("name", sorted(HIDDEN))
+def test_escapes_that_create_hidden_characters_in_keys_are_rejected(
+    write: Write, name: str
+) -> None:
+    code = ord(HIDDEN[name])
+    escape = f"\\u{code:04x}" if code > 0xFF else f"\\x{code:02x}"
+    for body in (
+        f'goal: x\n"a{escape}b": 1\n',
+        f'? "{escape}"\n: 1\n',
+        f'goal: x\nbudget: {{"{escape}": 1}}\n',
+    ):
+        err = _yaml_error(write("a.yaml", body))
+        assert err.problems[0].code == "E_YAML"
+        assert "line" in err.problems[0].message
+
+
+def test_escaped_newline_and_tab_are_allowed_in_keys(write: Write) -> None:
+    assert load_yaml(write("a.yaml", 'goal: x\n"a\\tb": 1\n"c\\nd": 2\n')) == {
+        "goal": "x",
+        "a\tb": 1,
+        "c\nd": 2,
+    }
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'autonomy: "supervised\\u2028"',
+        'autonomy: "supervised\\u200b"',
+        'autonomy: "supervised\\u202e"',
+        'autonomy: "supervised\\x00"',
+        'autonomy: "supervised "',
+        'autonomy: " supervised"',
+        'autonomy: "supervised\\n"',
+        'autonomy: "Supervised"',
+        'autonomy: "SUPERVISED"',
+        'autonomy: "semi_autonomous"',
+        'autonomy: "fully-autonomous\\u00a0"',
+        'autonomy: "sup\\u0435rvised"',
+        'amendments: "auto\\u2028"',
+        'amendments: "Auto"',
+        'amendments: "ask "',
+        'on_expired: "warn\\x00"',
+        'on_expired: "STOP"',
+        'on_expired: "stop\\u200b"',
+    ],
+)
+def test_settings_are_compared_exactly(write: Write, line: str) -> None:
+    err = _config_error(write("autobot.yaml", f"goal: x\n{line}\n"))
+    assert [p.code for p in err.problems] == ["E_VALUE"]
+    assert err.problems[0].path == line.split(":")[0]
+
+
+def test_custom_label_names_are_compared_exactly(write: Write) -> None:
+    base = "goal: x\nlabels: {careful: {low: ask}}\n"
+    assert load_config(write("a.yaml", base + "autonomy: careful\n")).autonomy == "careful"
+    for name in ("Careful", "careful ", "careful\\u200b", "caref\\u0075l\\u00a0", "careful\\n"):
+        err = _config_error(write("b.yaml", base + f'autonomy: "{name}"\n'))
+        assert [(p.code, p.path) for p in err.problems] == [("E_VALUE", "autonomy")]
+
+
+@pytest.mark.parametrize(
+    "text,path",
+    [
+        (f"goal: x\n{SECRET}: 1", "<unknown>"),
+        (f"goal: x\ninputs: {{{SECRET}: 5}}", "inputs.<key>"),
+        (f"goal: x\nmodels: {{{SECRET}: 5}}", "models.<key>"),
+        (f"goal: x\nlabels: {{{SECRET}: 5}}", "labels.<key>"),
+        (f"goal: x\nbudget: {{{SECRET}: 5}}", "budget.<unknown>"),
+        (f"goal: x\nverification: {{{SECRET}: 5}}", "verification.<unknown>"),
+        # a custom key that matches a known field name is still a placeholder
+        ("goal: x\ninputs: {goal: 5}", "inputs.<key>"),
+        ("goal: x\ninputs: {budget: 5}", "inputs.<key>"),
+        ("goal: x\nlabels: {version: 5}", "labels.<key>"),
+        ("goal: x\nbudget: {goal: 1}", "budget.<unknown>"),
+        ("goal: x\nbudget: {name: 1}", "budget.<unknown>"),
+        ("goal: x\nverification: {actions: 1}", "verification.<unknown>"),
+        ("goal: x\nusd: 1", "<unknown>"),
+        ("goal: x\nactions: 1", "<unknown>"),
+        ("goal: x\nbudget: {usd: 1, usd: 2}", "<key>.<key>"),
+    ],
+)
+def test_error_paths_use_positions_not_key_text(write: Write, text: str, path: str) -> None:
+    err = _config_error(write("autobot.yaml", text))
+    assert err.problems[0].path == path
+    assert SECRET not in "".join(traceback.format_exception(err))
+
+
+def test_yaml_problems_never_show_key_text(write: Write) -> None:
+    for body in (
+        f"{SECRET}: 1\n{SECRET}: 2\n",
+        f"a:\n  {SECRET}: 1\n  {SECRET}: 2\n",
+        f"{SECRET}: 0x10\n",
+        f"{SECRET}: &a x\n",
+        f"{SECRET}: !!x y\n",
+        f"{SECRET}: *a\n",
+        f"{SECRET}:\n  - 1_0\n",
+        f"x: [{SECRET}, 2\n",
+        f"{SECRET}:\n" + "  " * 70 + "- " * 70 + "x\n",
+    ):
+        err = _yaml_error(write("a.yaml", body))
+        assert SECRET not in str(err), body
+        assert SECRET not in repr(err.problems)
+        assert "line" in err.problems[0].message
+
+
+def test_structured_errors_carry_no_input(write: Write) -> None:
+    for text in (
+        f"goal: x\nversion: {SECRET}",
+        f"goal: x\nautonomy: {SECRET}",
+        f"goal: x\nbudget: {{usd: '{SECRET}'}}",
+        f"goal: x\n{SECRET}: 1",
+        f"goal: {SECRET}\nzzz: 1",
+    ):
+        err = _config_error(write("a.yaml", text))
+        assert err.__cause__ is None
+        assert err.__context__ is None
+        assert err.args == (str(err),)
+        assert getattr(err, "__notes__", None) is None
+        assert SECRET not in "".join(traceback.format_exception(err))
+        assert SECRET not in repr(err.__dict__)
+
+
+def test_read_errors_have_no_context(write: Write, tmp_path: Path) -> None:
+    for path in (tmp_path / "missing.yaml", write("a.yaml", b"goal: \xff"), write("b.md", b"\xff")):
+        err = _config_error(path)
+        assert err.__cause__ is None
+        assert err.__context__ is None
+
+
+def test_directly_built_models_do_not_print_their_input() -> None:
+    with pytest.raises(ValidationError) as e:
+        WorkflowConfig(goal="x", version=SECRET)  # type: ignore[arg-type]
+    assert SECRET not in str(e.value)
+    with pytest.raises(ValidationError) as e2:
+        WorkflowConfig(goal="x", **{SECRET: 1})  # type: ignore[arg-type]
+    assert SECRET not in str(e2.value.errors(include_input=False)[0]["msg"])
+
+
+@pytest.mark.parametrize(
+    "number", ["9007199254740993.0", "0.1000000000000000055", "1.0000000000000001"]
+)
+def test_rounded_yaml_floats_are_rejected(write: Write, number: str) -> None:
+    for body in (f"a: {number}", f"a: [{number}]", f"a: -{number}"):
+        err = _yaml_error(write("a.yaml", body))
+        assert [p.code for p in err.problems] == ["E_YAML"]
+    assert load_yaml(write("b.yaml", f"a: '{number}'")) == {"a": number}
+
+
+def test_exact_yaml_floats_load(write: Write) -> None:
+    got = load_yaml(
+        write("a.yaml", "a: 0.1\nb: 1.50\nc: -0.0\nd: 1.0e+3\ne: .5\nf: 9007199254740992.0")
+    )
+    assert got == {"a": 0.1, "b": 1.5, "c": -0.0, "d": 1000.0, "e": 0.5, "f": 9007199254740992.0}
+    assert repr(got["c"]) == "-0.0"  # type: ignore[index]
+
+
+@pytest.mark.parametrize(
+    "scalar",
+    ["09", "00", "007", "-09", "1e3", "1E3", "0o10", "-.5", ".5e3", "5e-3", "1.e3"],
+)
+def test_unquoted_numbers_by_yaml_1_2_or_with_leading_zero_are_rejected(
+    write: Write, scalar: str
+) -> None:
+    for body in (f"a: {scalar}", f"- {scalar}", f"a: [{scalar}]", f"{scalar}: x"):
+        err = _yaml_error(write("a.yaml", body))
+        assert [p.code for p in err.problems] == ["E_YAML"], (body,)
+        assert "line" in err.problems[0].message
+
+
+def test_leading_zero_and_numeric_looking_rule_values_in_config(write: Write) -> None:
+    for value in ("09", "1e3", "0o10"):
+        err = _config_error(write("a.yaml", f"goal: x\nrules: [{{when: {{n: {value}}}}}]"))
+        assert [p.code for p in err.problems] == ["E_YAML"]
+        quoted = load_config(write("b.yaml", f"goal: x\nrules: [{{when: {{n: '{value}'}}}}]"))
+        assert quoted.rules == [{"when": {"n": value}}]
+
+
+def test_plus_five_is_five_and_plain_text_survives(write: Write) -> None:
+    assert load_yaml(write("a.yaml", "a: +5\nb: -5\nc: +0\n")) == {"a": 5, "b": -5, "c": 0}
+    loaded = load_yaml(
+        write(
+            "b.yaml",
+            "a: v1\nb: 1.2.3\nc: 12:30pm\nd: e5\ne: 0x\nf: .e3\ng: 1e\ni: +\nj: 5e\n",
+        )
+    )
+    assert loaded == {
+        "a": "v1",
+        "b": "1.2.3",
+        "c": "12:30pm",
+        "d": "e5",
+        "e": "0x",
+        "f": ".e3",
+        "g": "1e",
+        "i": "+",
+        "j": "5e",
+    }
+
+
+def test_labels_must_map_names_to_mappings(write: Write) -> None:
+    ok = load_config(write("a.yaml", "goal: x\nlabels: {careful: {low: ask}, other: {}}"))
+    assert ok.labels == {"careful": {"low": "ask"}, "other": {}}
+    for bad in ("5", "[a]", "text", "null", "true", "[]"):
+        err = _config_error(write("b.yaml", f"goal: x\nlabels: {{careful: {bad}}}"))
+        assert [(p.code, p.path) for p in err.problems] == [("E_TYPE", "labels.<key>")]
+
+
+def test_paths_with_nul_are_config_errors(tmp_path: Path) -> None:
+    for name in ("a\x00.yaml", "a\x00.md", "\x00"):
+        assert _config_error(tmp_path / name).problems[0].code == "E_CONFIG"
+    assert _yaml_error(tmp_path / "a\x00.yaml").problems[0].code == "E_CONFIG"
+
+
+def test_problem_order_does_not_depend_on_mapping_order(write: Write) -> None:
+    first = "goal: x\ninputs: {a: 5, b: [x], c: true}\nzzz: 1\naaa: 2\nmodels: {q: 1, p: [1]}\n"
+    second = "models: {p: [1], q: 1}\naaa: 2\nzzz: 1\ninputs: {c: true, b: [x], a: 5}\ngoal: x\n"
+    one = _config_error(write("a.yaml", first)).problems
+    two = _config_error(write("b.yaml", second)).problems
+    assert one == two
+    assert [p.path for p in one] == [
+        "inputs.<key>",
+        "inputs.<key>",
+        "inputs.<key>",
+        "models.<key>",
+        "models.<key>",
+        "<unknown>",
+        "<unknown>",
+    ]
+
+
+def test_config_reloads_from_saved_json(write: Write) -> None:
+    from autobot_flow.spec import values
+
+    config = load_config(
+        write(
+            "a.yaml",
+            "goal: x\nbudget: {usd: '0.10', minutes: 3}\nlabels: {careful: {low: ask}}\n"
+            "autonomy: careful\nrules: [{a: 1.5, b: [null, true]}]\n",
+        )
+    )
+    saved = values.canonical_json(config.model_dump(mode="json"))
+    again = values.load_model(WorkflowConfig, saved)
+    assert again == config
+    assert digest(again.model_dump(mode="json")) == digest(config.model_dump(mode="json"))

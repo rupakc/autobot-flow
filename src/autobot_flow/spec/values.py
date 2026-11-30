@@ -14,12 +14,23 @@ import hashlib
 import json
 import math
 import re
+import types
 from collections.abc import Iterable
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any
+from typing import Annotated, Any, TypeVar, Union, get_args, get_origin
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    JsonValue,
+    PlainSerializer,
+    ValidationError,
+    ValidationInfo,
+)
 from pydantic_core import PydanticCustomError
 
 __all__ = [
@@ -32,9 +43,10 @@ __all__ = [
     "Problem",
     "canonical_json",
     "digest",
-    "float_in_range",
+    "float_is_exact",
     "join_path",
     "load_json",
+    "load_model",
     "problems_from_validation",
 ]
 
@@ -91,40 +103,103 @@ def join_path(parts: Iterable[PathPart]) -> str:
 class FrozenModel(BaseModel):
     """Base for every saved model: immutable, strict types, unknown fields are errors."""
 
-    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
+    model_config = ConfigDict(frozen=True, extra="forbid", strict=True, hide_input_in_errors=True)
 
 
 def _is_type_error(kind: str) -> bool:
-    return kind.endswith(("_type", "_parsing")) or kind == "is_instance_of"
+    return kind.endswith(("_type", "_parsing")) or kind in ("is_instance_of", "flow_type")
 
 
-def problems_from_validation(
-    error: ValidationError, *, prefix: Iterable[PathPart] = ()
-) -> tuple[Problem, ...]:
-    """Turn a pydantic error into problems. Messages name the rule, never the input value."""
-    base = tuple(prefix)
-    out: list[Problem] = []
-    for item in error.errors(include_input=False, include_url=False):
-        kind = item["type"]
-        loc = base + tuple(item["loc"])
-        ctx = item.get("ctx") or {}
-        if kind == "flow_value":
-            loc += tuple(ctx.get("path", ()))
-            out.append(Problem("E_VALUE", join_path(loc), str(ctx["reason"])))
-        elif kind == "extra_forbidden":
-            out.append(Problem("E_UNKNOWN_FIELD", join_path(loc), "unknown field"))
-        elif kind == "missing":
-            out.append(Problem("E_VALUE", join_path(loc), "required field is missing"))
-        elif _is_type_error(kind):
-            out.append(Problem("E_TYPE", join_path(loc), f"wrong type ({kind})"))
+def _unwrap(annotation: Any) -> Any:
+    """Strip ``Annotated`` and ``X | None``; anything still ambiguous becomes None."""
+    origin = get_origin(annotation)
+    if origin is Annotated:
+        return _unwrap(get_args(annotation)[0])
+    if origin is Union or origin is types.UnionType:
+        options = [a for a in get_args(annotation) if a is not type(None)]
+        return _unwrap(options[0]) if len(options) == 1 else None
+    return annotation
+
+
+def _safe_loc(model: type[BaseModel], loc: Iterable[PathPart]) -> tuple[PathPart, ...]:
+    """Show field names the model defines and list positions; hide every other name.
+
+    Whether a text part is a field name is decided by where it sits in the data (the model it
+    belongs to), never by what it says, so a custom key called ``goal`` is still ``<key>``.
+    """
+    out: list[PathPart] = []
+    current: Any = model
+    for part in loc:
+        if isinstance(part, int):
+            out.append(part)
+            args = get_args(current)
+            current = _unwrap(args[0]) if get_origin(current) in (list, tuple) and args else None
+        elif isinstance(current, type) and issubclass(current, BaseModel):
+            if part in current.model_fields:
+                out.append(part)
+                current = _unwrap(current.model_fields[part].annotation)
+            else:
+                out.append("<unknown>")
+                current = None
         else:
-            out.append(Problem("E_VALUE", join_path(loc), f"value breaks rule {kind}"))
+            out.append("<key>")
+            args = get_args(current)
+            current = _unwrap(args[1]) if get_origin(current) is dict and len(args) == 2 else None
     return tuple(out)
 
 
+def problems_from_validation(
+    error: ValidationError, *, model: type[BaseModel], prefix: Iterable[PathPart] = ()
+) -> tuple[Problem, ...]:
+    """Turn a pydantic error into problems: rule names only, no input, no unknown names.
+
+    Problems come out sorted by model field order and then path, code and message, so the order
+    never depends on the order of keys in the input.
+    """
+    base = tuple(prefix)
+    found: list[tuple[tuple[PathPart, ...], Problem]] = []
+    for item in error.errors(include_input=False, include_url=False):
+        kind = item["type"]
+        ctx = item.get("ctx") or {}
+        loc = _safe_loc(model, item["loc"]) + tuple(
+            ctx.get("path", ()) if kind == "flow_value" else ()
+        )
+        path = join_path(base + loc)
+        if kind == "flow_value":
+            problem = Problem("E_VALUE", path, str(ctx["reason"]))
+        elif kind == "extra_forbidden":
+            problem = Problem("E_UNKNOWN_FIELD", path, "unknown field")
+        elif kind == "missing":
+            problem = Problem("E_VALUE", path, "required field is missing")
+        elif kind == "flow_type":
+            problem = Problem("E_TYPE", path, str(ctx["reason"]))
+        elif _is_type_error(kind):
+            problem = Problem("E_TYPE", path, f"wrong type ({kind})")
+        else:
+            problem = Problem("E_VALUE", path, f"value breaks rule {kind}")
+        found.append((loc, problem))
+    fields = list(model.model_fields)
+
+    def rank(entry: tuple[tuple[PathPart, ...], Problem]) -> tuple[int, str, str, str]:
+        first = entry[0][0] if entry[0] else None
+        index = fields.index(first) if isinstance(first, str) and first in fields else len(fields)
+        problem = entry[1]
+        return (index, problem.path, problem.code, problem.message)
+
+    return tuple(problem for _, problem in sorted(found, key=rank))
+
+
 def flow_value_error(reason: str, *path: PathPart) -> PydanticCustomError:
-    """A validator error that ``problems_from_validation`` reports as ``E_VALUE`` at ``path``."""
+    """A validator error that ``problems_from_validation`` reports as ``E_VALUE`` at ``path``.
+
+    ``path`` must hold only names the model defines or ``<key>``, never input text.
+    """
     return PydanticCustomError("flow_value", "{reason}", {"reason": reason, "path": path})
+
+
+def flow_type_error(reason: str) -> PydanticCustomError:
+    """A validator error that ``problems_from_validation`` reports as ``E_TYPE``."""
+    return PydanticCustomError("flow_type", "{reason}", {"reason": reason})
 
 
 # --- canonical JSON ---------------------------------------------------------------------------
@@ -192,9 +267,9 @@ def _emit_object(
     for index, key in enumerate(sorted(value)):
         if index:
             out.append(",")
-        out.append(_text(key, (*path, key)))
+        out.append(_text(key, (*path, "<key>")))
         out.append(":")
-        _emit(value[key], out, (*path, key), active)
+        _emit(value[key], out, (*path, "<key>"), active)
     out.append("}")
 
 
@@ -220,10 +295,44 @@ def digest(value: JsonValue) -> str:
 # --- budgets ----------------------------------------------------------------------------------
 
 
+_MONEY_TEXT = re.compile(r"[0-9]{1,30}(?:\.[0-9]{1,30})?")
+
+
+def _money_in(value: object, info: ValidationInfo) -> object:
+    """In saved JSON, money is plain decimal text; a JSON number is never money."""
+    if info.mode != "json":
+        return value
+    if not isinstance(value, str):
+        raise flow_type_error("money must be written as decimal text")
+    if not _MONEY_TEXT.fullmatch(value):
+        raise flow_value_error("money must be plain decimal text such as 5 or 0.10")
+    return Decimal(value)
+
+
+def _money_out(value: Decimal) -> Decimal:
+    exponent = value.as_tuple().exponent
+    plain = format(value, "f") if isinstance(exponent, int) and -30 <= exponent <= 30 else ""
+    if value.is_signed() or not _MONEY_TEXT.fullmatch(plain):
+        raise flow_value_error("money must be a plain non-negative decimal of at most 30+30 digits")
+    return value
+
+
+Money = Annotated[
+    Decimal,
+    Field(ge=0, allow_inf_nan=False),
+    BeforeValidator(_money_in),
+    AfterValidator(_money_out),
+    PlainSerializer(lambda value: format(value, "f"), return_type=str, when_used="json"),
+]
+"""A non-negative decimal. Saved JSON always holds fixed-point text (``5``, ``5.0``, ``0.0000001``),
+never an exponent form or a JSON number, so reloading text can never change a digest. Different
+text for the same number (``5`` and ``5.0``) is kept: the exact text is what was approved."""
+
+
 class Budget(FrozenModel):
     """Limits for a run. ``None`` means no limit; ``0`` means none allowed."""
 
-    usd: Decimal | None = Field(default=None, ge=0, allow_inf_nan=False)
+    usd: Money | None = None
     minutes: int | None = Field(default=None, ge=0)
     tokens: int | None = Field(default=None, ge=0)
     model_calls: int | None = Field(default=None, ge=0)
@@ -282,21 +391,31 @@ def _integer(text: str) -> int:
     return int(text)
 
 
-def float_in_range(text: str) -> bool:
-    """True if a decimal number text becomes a finite float that is not a silent zero.
+_EXPONENT = re.compile(r"[eE]([-+]?[0-9]+)\Z")
 
-    Rejects overflow to infinity and underflow of a non-zero number to ``0.0``, because either
-    would quietly change what was written.
+
+def float_is_exact(text: str) -> bool:
+    """True if a decimal number's text is exactly the float it becomes.
+
+    The exact decimal value of the text must equal ``Decimal(repr(float(text)))``, so nothing is
+    rounded: ``0.1``, ``1.50`` and ``1e3`` pass; ``9007199254740993.0`` and
+    ``0.1000000000000000055`` do not. Overflow, underflow to zero and exponents over six digits
+    are refused before any decimal arithmetic. Signed zero is kept as written.
     """
+    exponent = _EXPONENT.search(text)
+    if exponent is not None and len(exponent.group(1).lstrip("+-").lstrip("0")) > 6:
+        return False
     number = float(text)
     if not math.isfinite(number):
         return False
-    return number != 0.0 or _SIGNIFICANT.search(re.split("[eE]", text)[0]) is None
+    if number == 0.0:
+        return _SIGNIFICANT.search(re.split("[eE]", text)[0]) is None
+    return Decimal(text) == Decimal(repr(number))
 
 
 def _real(text: str) -> float:
-    if not float_in_range(text):
-        raise _json_problem("number is out of range")
+    if not float_is_exact(text):
+        raise _json_problem("number cannot be stored exactly")
     return float(text)
 
 
@@ -327,30 +446,60 @@ def _json_error(message: str) -> FlowError:
 def load_json(data: bytes, *, max_bytes: int = 1_048_576) -> JsonValue:
     """Read one JSON document strictly.
 
-    Duplicate keys (``E_JSON_DUPLICATE_KEY``), NaN, infinity (including ``1e999``), invalid
-    UTF-8 or Unicode, a byte-order mark, trailing data, integers over 64 digits, input over
-    ``max_bytes`` and nesting over ``MAX_DEPTH`` are all rejected with a ``FlowError``.
+    Duplicate keys (``E_JSON_DUPLICATE_KEY``), NaN, infinity (including ``1e999``), floats that
+    would be rounded, invalid UTF-8 or Unicode, a byte-order mark, trailing data, integers over
+    64 digits, input over ``max_bytes`` and nesting over ``MAX_DEPTH`` are all rejected with a
+    ``FlowError`` that has no cause, no context and no input text.
     """
     if len(data) > max_bytes:
         raise _json_error("input is too large")
+    problem: Problem | None = None
+    value: JsonValue = None
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
-        raise _json_error("input is not valid UTF-8") from None
-    if not _nesting_ok(text):
-        raise _json_error("input is nested too deeply")
-    try:
-        value: JsonValue = json.loads(
-            text,
-            object_pairs_hook=_pairs,
-            parse_int=_integer,
-            parse_float=_real,
-            parse_constant=_constant,
-        )
-    except _Reject as rejected:
-        raise FlowError((rejected.problem,)) from None
-    except json.JSONDecodeError as exc:
-        raise _json_error(f"invalid JSON at offset {exc.pos}") from None
-    if not _unicode_ok(value):
-        raise _json_error("text is not valid Unicode")
+        text = ""
+        problem = Problem("E_JSON", "", "input is not valid UTF-8")
+    if problem is None and not _nesting_ok(text):
+        problem = Problem("E_JSON", "", "input is nested too deeply")
+    if problem is None:
+        try:
+            value = json.loads(
+                text,
+                object_pairs_hook=_pairs,
+                parse_int=_integer,
+                parse_float=_real,
+                parse_constant=_constant,
+            )
+        except _Reject as rejected:
+            problem = rejected.problem
+        except json.JSONDecodeError as exc:
+            problem = Problem("E_JSON", "", f"invalid JSON at offset {exc.pos}")
+    if problem is None and not _unicode_ok(value):
+        problem = Problem("E_JSON", "", "text is not valid Unicode")
+    if problem is not None:
+        raise FlowError((problem,))
     return value
+
+
+M = TypeVar("M", bound=BaseModel)
+
+
+def load_model(cls: type[M], data: bytes, *, max_bytes: int = 1_048_576) -> M:
+    """Reload a saved model from JSON bytes.
+
+    Every ``load_json`` check runs first (duplicate keys, floats, size, nesting). Then Pydantic's
+    strict JSON mode builds the model; money fields accept only decimal text, never a JSON number
+    (strict JSON mode alone would turn ``5.5`` into a Decimal). Any problem is a ``FlowError``
+    without cause, context or input text.
+    """
+    load_json(data, max_bytes=max_bytes)
+    problems: tuple[Problem, ...] = ()
+    model: M | None = None
+    try:
+        model = cls.model_validate_json(data, strict=True)
+    except ValidationError as exc:
+        problems = problems_from_validation(exc, model=cls)
+    if model is None:
+        raise FlowError(problems)
+    return model

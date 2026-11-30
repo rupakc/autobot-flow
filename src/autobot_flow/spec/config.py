@@ -5,15 +5,23 @@ PyYAML follows YAML 1.1, which silently reads ``1:30`` as 90, ``010`` as 8, ``NO
 events (so quoted and block text is never mistaken for syntax) and rejects every form whose
 meaning is unclear; the second builds the values with PyYAML's safe loader.
 
-Rejected with ``E_YAML``: unquoted octal, hex, binary, underscore and base-60 numbers, dates and
+Before parsing, raw U+0085, U+2028, U+2029, a CR not followed by LF, other control characters
+(except tab and LF) and bidirectional controls are rejected, so a comment can never hide a line
+break. Escapes inside double quotes are still fine in free text, but never in a key. Settings that
+take fixed choices (``autonomy``, ``amendments``, ``on_expired``, labels) are compared exactly.
+
+Rejected with ``E_YAML``: unquoted numbers by YAML 1.2 rules too (``09``, ``1e3``, ``0o10``),
+floats that would be rounded, unquoted octal, hex, binary, underscore and base-60 numbers, dates and
 times, infinity and NaN, merge keys, explicit tags, anchors and aliases, directives, several
 documents, invalid Unicode, nesting over 64 levels and integers over 64 digits. Quote a value to
 keep it as text. Booleans follow PyYAML (``yes``, ``no``, ``on``, ``off``, ``true``, ``false``),
 but a boolean where text is expected is an ``E_TYPE`` error. Keys must be text (``E_TYPE``) and
 may not repeat (``E_YAML_DUPLICATE_KEY``).
 
-Messages carry codes and field paths only, never config values, and errors are raised without a
-chained cause so no traceback can show a value either. Key names are part of paths.
+Messages carry codes, defined field names, list positions and (for YAML) line numbers only.
+Unknown fields and every dictionary key show as ``<unknown>`` or ``<key>``, decided by position.
+Errors are raised after the handler that caught the original, so ``__cause__`` and
+``__context__`` are both None and no traceback can show a value.
 """
 
 from __future__ import annotations
@@ -27,7 +35,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from pydantic import Field, ValidationError, field_validator, model_validator
+from pydantic import Field, ValidationError, ValidationInfo, field_validator, model_validator
 from yaml.events import (
     AliasEvent,
     CollectionStartEvent,
@@ -48,7 +56,7 @@ from autobot_flow.spec.values import (
     JsonValue,
     PathPart,
     Problem,
-    float_in_range,
+    float_is_exact,
     flow_value_error,
     join_path,
     problems_from_validation,
@@ -72,6 +80,14 @@ _PROSE_SUFFIXES = (".md", ".txt")
 _BOM = b"\xef\xbb\xbf"
 _SURROGATE = re.compile("[\ud800-\udfff]")
 _CONTROL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
+_HIDDEN_CLASS = (
+    "\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u2028\u2029\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069"
+)
+_HIDDEN = re.compile(f"[{_HIDDEN_CLASS}]|\r(?!\n)")
+_HIDDEN_IN_KEY = re.compile(f"[{_HIDDEN_CLASS}\r]")
+_YAML_12_NUMBER = re.compile(
+    r"[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?|0o[0-7]+|0x[0-9a-fA-F]+"
+)
 _PLAIN_INT = re.compile(rf"[-+]?(?:0|[1-9][0-9]{{0,{MAX_INT_DIGITS - 1}}})")
 _PLAIN_FLOAT = re.compile(r"[-+]?(?:0|[1-9][0-9]*)?\.[0-9]+(?:[eE][-+][0-9]+)?")
 _MONEY = re.compile(r"[0-9]{1,30}(?:\.[0-9]{1,30})?")
@@ -85,25 +101,49 @@ def _fail(code: str, message: str, path: str = "") -> FlowError:
     return FlowError((Problem(code, path, message),))
 
 
+def _line_of(text: str, index: int) -> int:
+    return text.count("\n", 0, index) + 1
+
+
 def _read_text(path: Path, bad_text_code: str) -> str:
-    """Read a regular UTF-8 file of at most ``MAX_CONFIG_BYTES``; drop one leading BOM."""
+    """Read a regular UTF-8 file of at most ``MAX_CONFIG_BYTES``; drop one leading BOM.
+
+    Hidden line breaks and direction controls are rejected here, before any parser sees the text.
+    Errors are raised outside every handler, so they carry no cause or context.
+    """
+    problem: Problem | None = None
+    data = b""
     try:
-        if not stat.S_ISREG(path.stat().st_mode):
-            raise _fail("E_CONFIG", "the path is not a regular file")
-        with path.open("rb") as handle:
-            data = handle.read(MAX_CONFIG_BYTES + 1)
-    except OSError:
-        raise _fail("E_CONFIG", "the file cannot be read") from None
-    if len(data) > MAX_CONFIG_BYTES:
-        raise _fail("E_CONFIG", "the file is larger than 1 MiB")
-    if data.startswith(_BOM):
+        if stat.S_ISREG(path.stat().st_mode):
+            with path.open("rb") as handle:
+                data = handle.read(MAX_CONFIG_BYTES + 1)
+        else:
+            problem = Problem("E_CONFIG", "", "the path is not a regular file")
+    except (OSError, ValueError):  # ValueError: a NUL byte in the path
+        problem = Problem("E_CONFIG", "", "the file cannot be read")
+    text = ""
+    if problem is None and len(data) > MAX_CONFIG_BYTES:
+        problem = Problem("E_CONFIG", "", "the file is larger than 1 MiB")
+    if problem is None and data.startswith(_BOM):
         data = data[len(_BOM) :]
         if data.startswith(_BOM):
-            raise _fail(bad_text_code, "the file starts with more than one byte-order mark")
-    try:
-        return data.decode("utf-8")
-    except UnicodeDecodeError:
-        raise _fail(bad_text_code, "the file is not valid UTF-8") from None
+            problem = Problem(
+                bad_text_code, "", "the file starts with more than one byte-order mark"
+            )
+    if problem is None:
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            problem = Problem(bad_text_code, "", "the file is not valid UTF-8")
+    if problem is None:
+        hidden = _HIDDEN.search(text)
+        if hidden is not None:
+            line = _line_of(text, hidden.start())
+            message = f"hidden line break, control or direction character (line {line})"
+            problem = Problem(bad_text_code, "", message)
+    if problem is not None:
+        raise FlowError((problem,))
+    return text
 
 
 # --- strict YAML -------------------------------------------------------------------------------
@@ -124,13 +164,13 @@ class _Frame:
 
 
 def _where(frames: list[_Frame]) -> tuple[PathPart, ...]:
-    """The path of the value being read: list indexes and the keys of mappings mid-value."""
+    """Where the value being read sits: list positions and ``<key>`` for each mapping level."""
     parts: list[PathPart] = []
     for frame in frames:
         if not frame.is_map:
             parts.append(frame.index)
         elif frame.key is not None:
-            parts.append(frame.key)
+            parts.append("<key>")
     return tuple(parts)
 
 
@@ -150,14 +190,17 @@ def _check_scalar(loader: _Loader, event: ScalarEvent, frames: list[_Frame]) -> 
         return True
     tag = loader.resolve(yaml.ScalarNode, event.value, event.implicit)  # type: ignore[no-untyped-call]
     if tag == _TAG + "str":
+        if _YAML_12_NUMBER.fullmatch(event.value):
+            message = "unclear number (a number in YAML 1.2): write a plain decimal or quote it"
+            raise _problem(event, "E_YAML", message, frames)
         return True
     if tag == _TAG + "int":
         if not _PLAIN_INT.fullmatch(event.value):
             message = "unclear integer: write a plain decimal of at most 64 digits, or quote it"
             raise _problem(event, "E_YAML", message, frames)
     elif tag == _TAG + "float":
-        if not _PLAIN_FLOAT.fullmatch(event.value) or not float_in_range(event.value):
-            message = "unclear number: write a plain decimal in range, or quote it"
+        if not _PLAIN_FLOAT.fullmatch(event.value) or not float_is_exact(event.value):
+            message = "unclear number: write a plain decimal that is stored exactly, or quote it"
             raise _problem(event, "E_YAML", message, frames)
     elif tag not in (_TAG + "bool", _TAG + "null"):
         raise _problem(event, "E_YAML", "unclear value (date, time or special): quote it", frames)
@@ -187,9 +230,11 @@ def _check_node(
         if not isinstance(event, ScalarEvent) or not is_text:
             raise _problem(event, "E_TYPE", "mapping keys must be text", frames)
         if event.value in top.seen:
-            path = join_path((*_where(frames), event.value))
+            path = join_path((*_where(frames), "<key>"))
             message = f"duplicate key (line {_line(event.start_mark)})"
             raise _fail("E_YAML_DUPLICATE_KEY", message, path)
+        if _HIDDEN_IN_KEY.search(event.value):
+            raise _problem(event, "E_YAML", "a key contains a hidden control character", frames)
         top.seen.add(event.value)
         top.key = event.value
     elif isinstance(event, CollectionStartEvent):
@@ -222,15 +267,19 @@ def _check_events(loader: _Loader) -> None:
 
 
 def _parse_yaml(text: str) -> JsonValue:
+    problem: Problem | None = None
+    loaded: JsonValue = None
     try:
         _check_events(_Loader(text))
-        loaded: JsonValue = yaml.load(text, Loader=_Loader)
+        loaded = yaml.load(text, Loader=_Loader)
     except yaml.YAMLError as exc:
         mark = getattr(exc, "problem_mark", None)
         where = f" (line {_line(mark)})" if mark is not None else ""
-        raise _fail("E_YAML", "invalid YAML" + where) from None
+        problem = Problem("E_YAML", "", "invalid YAML" + where)
     except (ValueError, OverflowError, RecursionError):
-        raise _fail("E_YAML", "the YAML could not be read") from None
+        problem = Problem("E_YAML", "", "the YAML could not be read")
+    if problem is not None:
+        raise FlowError((problem,))
     return loaded
 
 
@@ -269,7 +318,7 @@ class WorkflowConfig(FrozenModel):
     outputs: dict[str, str] = Field(default_factory=dict)
     evaluation: list[str] = Field(default_factory=list)
     autonomy: str = "semi-autonomous"
-    labels: dict[str, JsonValue] = Field(default_factory=dict)
+    labels: dict[str, dict[str, JsonValue]] = Field(default_factory=dict)
     budget: Budget = Field(default_factory=Budget)
     models: dict[str, str] = Field(default_factory=dict)
     reads: list[JsonValue] = Field(default_factory=list)
@@ -307,9 +356,12 @@ class WorkflowConfig(FrozenModel):
 
     @field_validator("budget", mode="before")
     @classmethod
-    def _money_from_config(cls, value: object) -> object:
-        """In a config mapping, ``usd`` may be an integer or a quoted decimal, never a float."""
-        if not isinstance(value, dict) or "usd" not in value:
+    def _money_from_config(cls, value: object, info: ValidationInfo) -> object:
+        """In a config mapping, ``usd`` may be an integer or a quoted decimal, never a float.
+
+        Only for config data (python mode). Saved JSON keeps its own rule: money is decimal text.
+        """
+        if info.mode != "python" or not isinstance(value, dict) or "usd" not in value:
             return value
         usd = value["usd"]
         if type(usd) is int:
@@ -324,7 +376,7 @@ class WorkflowConfig(FrozenModel):
     def _autonomy_is_known(self) -> WorkflowConfig:
         for name in self.labels:
             if name in BUILTIN_LABELS:
-                raise flow_value_error("a built-in label cannot be redefined", "labels", name)
+                raise flow_value_error("a built-in label cannot be redefined", "labels", "<key>")
         if self.autonomy not in BUILTIN_LABELS and self.autonomy not in self.labels:
             raise flow_value_error("must be a built-in label or defined in labels", "autonomy")
         return self
@@ -353,7 +405,12 @@ def load_config(path: Path) -> WorkflowConfig:
     else:
         raise _fail("E_CONFIG", "unsupported file type: use .yaml, .yml, .md or .txt")
     folder = Path(os.path.abspath(path)).parent.name or "workflow"
+    problems: tuple[Problem, ...] = ()
+    config: WorkflowConfig | None = None
     try:
-        return WorkflowConfig.model_validate({"name": folder, **raw})
+        config = WorkflowConfig.model_validate({"name": folder, **raw})
     except ValidationError as exc:
-        raise FlowError(problems_from_validation(exc)) from None
+        problems = problems_from_validation(exc, model=WorkflowConfig)
+    if config is None:
+        raise FlowError(problems)
+    return config

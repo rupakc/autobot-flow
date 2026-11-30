@@ -1,388 +1,349 @@
-"""Offline JSON Schema checks (Draft 2020-12). The only module that imports ``jsonschema``.
+"""Offline JSON Schema checks for action arguments. The only module that imports ``jsonschema``.
 
-Safety rules, all enforced before any value is checked:
+Only a small keyword set is supported; anything else is ``E_SCHEMA``. Every keyword value is
+checked here (type, range, shape) before ``jsonschema`` ever sees the schema, and ``jsonschema``
+(Draft 2020-12, empty registry, no format checking) does the final validation.
 
-* Links stay inside the file. Every ``$ref`` and ``$dynamicRef`` must be text starting with ``#``
-  and must resolve; ``$id`` is rejected; ``$schema`` must be exactly the Draft 2020-12 address.
-  Keywords count only where JSON Schema reads them: a property *named* ``$ref``, or data under
-  ``const``, ``enum``, ``default`` or ``examples``, is not a link. A schema that only a ``$ref``
-  can reach is checked like any other. Checking always uses an empty ``referencing`` registry,
-  so nothing is ever fetched.
-* Recursion is allowed only if it looks deeper into the value (a tree of ``properties`` or
-  ``items``). A loop that does not (``{"$ref": "#"}``), a chain of references deeper than
-  ``MAX_CHAIN``, or a schema whose references expand past ``MAX_EXPANSION`` is rejected.
-* Regular expressions use Python's backtracking engine, so a slow ``pattern`` could hang a check.
-  A pattern must compile, be at most ``MAX_PATTERN_LENGTH`` characters, and avoid group repeats
-  (except ``?``), look-arounds, back-references, inline flags and more than ``MAX_REPEATS``
-  repeating quantifiers. Text longer than ``MAX_PATTERN_INPUT`` is never matched; it counts as a
-  violation. Remaining limit: a permitted pattern with three quantifiers can still need
-  roughly cubic time in the (capped) text length, which measured in tenths of a second.
+Supported keywords
+    types and objects  ``type`` (a name, or a nonempty list of unique names), ``properties``,
+                       ``required``, ``additionalProperties`` (boolean or schema),
+                       ``minProperties``, ``maxProperties``
+    arrays             ``items`` (a schema), ``prefixItems``, ``minItems``, ``maxItems``
+    values             ``enum``, ``const``, ``anyOf``, ``minLength``, ``maxLength``, ``minimum``,
+                       ``maximum``, ``exclusiveMinimum``, ``exclusiveMaximum``
+    descriptions       ``format`` (never checked), ``title``, ``description``, ``default``,
+                       ``examples``
+    root only          ``$schema`` (exactly the Draft 2020-12 address) and ``$defs``
+    references         ``$ref`` exactly ``#/$defs/<name>`` with name ``[A-Za-z0-9_.-]{1,64}``
+Boolean schemas are allowed. A word is a keyword only where a schema is expected: property names,
+``$defs`` names and data under ``const``, ``enum``, ``default`` and ``examples`` are never read as
+keywords. Every ``$defs`` entry is checked even if unused; reference cycles are errors.
 
-Results are tuples of ``Problem``; an empty tuple means the check passed. Schema problems use code
-``E_SCHEMA`` and a JSON Pointer path into the schema; a value that breaks the schema is ``E_VALUE``
-with a JSON Pointer path into the value. Messages name the rule that failed and never the value.
+Work limits (checked before ``jsonschema`` runs; nothing relies on a timeout)
+    schema:  ``MAX_SCHEMA_BYTES`` canonical bytes, ``MAX_SCHEMA_NODES`` JSON nodes, and
+             ``MAX_EXPANDED`` weight after every reference is expanded (each use counts).
+    value:   ``MAX_VALUE_BYTES`` canonical bytes, ``MAX_VALUE_NODES`` nodes, nesting 64.
+    both:    expanded schema weight times value units must not exceed ``MAX_WORK``.
+Schema weight counts one per keyword that does work, plus the length of ``required``, ``type``
+lists, ``properties`` and ``prefixItems``, plus every node and 1/256 per character of ``enum`` and
+``const`` data. Value units count one per node plus 1/256 per character of each text and key.
+Over-limit schemas give ``E_SCHEMA``; over-limit values or combinations give ``E_VALUE``, as one
+top-level problem with an empty path, never as an ordinary failure an ``anyOf`` could discard.
+
+Results are tuples of ``Problem``; an empty tuple means success. Messages name a rule or a limit
+and never include schema or value text: only allowed keywords, list positions and the
+placeholders ``<key>`` and ``<keyword>`` appear in paths (JSON Pointer style).
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
-from typing import Any
+from typing import Any, cast
 
-from jsonschema import Draft202012Validator, validators
-from jsonschema.exceptions import ValidationError
-from referencing import Registry, Resource
-from referencing.jsonschema import DRAFT202012
+from jsonschema import Draft202012Validator
+from referencing import Registry
 
 from autobot_flow.spec.values import FlowError, JsonValue, Problem, canonical_json
 
 __all__ = [
-    "MAX_CHAIN",
-    "MAX_EXPANSION",
-    "MAX_PATTERN_INPUT",
-    "MAX_PATTERN_LENGTH",
-    "MAX_REPEATS",
+    "MAX_EXPANDED",
+    "MAX_SCHEMA_BYTES",
+    "MAX_SCHEMA_NODES",
+    "MAX_VALUE_BYTES",
+    "MAX_VALUE_NODES",
+    "MAX_WORK",
     "check_schema",
     "validate",
 ]
 
 DRAFT_URI = "https://json-schema.org/draft/2020-12/schema"
-MAX_CHAIN = 64
-MAX_EXPANSION = 10_000
-MAX_PATTERN_LENGTH = 256
-MAX_PATTERN_INPUT = 256
-MAX_REPEATS = 3
+MAX_SCHEMA_BYTES = 65_536
+MAX_SCHEMA_NODES = 4_000
+MAX_EXPANDED = 5_000
+MAX_VALUE_BYTES = 262_144
+MAX_VALUE_NODES = 10_000
+MAX_WORK = 100_000
+_MAX_COUNT = 2**31 - 1
 
-# Keywords whose value is a schema (or schemas) applied to the SAME value, and ones that look at
-# parts of the value. Only the first group can loop forever without progress.
-_SAME_ONE = ("not", "if", "then", "else")
-_SAME_LIST = ("allOf", "anyOf", "oneOf")
-_SAME_MAP = ("dependentSchemas",)
-_DEEPER_ONE = (
-    "additionalProperties",
-    "items",
-    "contains",
-    "propertyNames",
-    "unevaluatedItems",
-    "unevaluatedProperties",
-    "contentSchema",
+_TYPES = frozenset({"null", "boolean", "object", "array", "number", "integer", "string"})
+_COUNTS = frozenset(
+    {"minProperties", "maxProperties", "minItems", "maxItems", "minLength", "maxLength"}
 )
-_DEEPER_LIST = ("prefixItems",)
-_DEEPER_MAP = ("properties", "patternProperties")
-_DEFS = "$defs"  # reachable only through a reference
+_NUMBERS = frozenset({"minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum"})
+_TEXT = frozenset({"format", "title", "description"})
+_ROOT_ONLY = frozenset({"$schema", "$defs"})
+_KEYWORDS = (
+    _COUNTS
+    | _NUMBERS
+    | _TEXT
+    | _ROOT_ONLY
+    | {
+        "type",
+        "properties",
+        "required",
+        "additionalProperties",
+        "items",
+        "prefixItems",
+        "enum",
+        "const",
+        "anyOf",
+        "default",
+        "examples",
+        "$ref",
+    }
+)
+_REF = re.compile(r"#/\$defs/([A-Za-z0-9_.-]{1,64})")
 
 
-def _problem(path: str, message: str) -> Problem:
-    return Problem("E_SCHEMA", path, message)
+Path = tuple[str | int, ...]
+Refs = list[tuple[Path, str]]
 
 
-def _pointer(parts: Any) -> str:
-    return "".join("/" + str(p).replace("~", "~0").replace("/", "~1") for p in parts)
+def _problem(path: Path, message: str) -> Problem:
+    return Problem("E_SCHEMA", "".join(f"/{part}" for part in path), message)
 
 
-# --- regular expressions -----------------------------------------------------------------------
-
-_BRACE = re.compile(r"\{(\d*)(,(\d*))?\}")
-
-
-def _pattern_risk(pattern: str) -> str | None:
-    """Why a regular expression is refused, or None if it is acceptable."""
-    if len(pattern) > MAX_PATTERN_LENGTH:
-        return "pattern is too long"
-    try:
-        re.compile(pattern)
-    except (re.error, OverflowError, RecursionError):
-        return "pattern is not a valid regular expression"
-    repeats = 0
-    i = 0
-    after_group = False
-    while i < len(pattern):
-        ch = pattern[i]
-        was_group, after_group = after_group, False
-        if ch == "\\":
-            if pattern[i + 1] in "123456789":
-                return "pattern uses a back-reference"
-            i += 2
-        elif ch == "[":
-            i += 2 if pattern[i + 1 : i + 2] != "^" else 3
-            while pattern[i] != "]":
-                i += 2 if pattern[i] == "\\" else 1
-            i += 1
-        elif ch == "(":
-            if pattern.startswith("(?:", i):
-                i += 3
-            elif pattern.startswith("(?", i):
-                return "pattern uses look-arounds, named groups, flags or comments"
-            else:
-                i += 1
-        elif ch == ")":
-            after_group = True
-            i += 1
-        elif ch in "*+?" or (ch == "{" and _is_repeat(pattern, i)):
-            if was_group and ch != "?":
-                return "pattern repeats a group"
-            width = 1
-            if ch == "{":
-                match = _BRACE.match(pattern, i)
-                assert match is not None
-                width = match.end() - i
-                if match.group(2) is None:  # {m}: exact, so no extra choices
-                    i += width
-                    continue
-            repeats += 1
-            i += width
-            if pattern[i : i + 1] in ("?", "+"):  # lazy or possessive suffix
-                i += 1
-        else:
-            i += 1
-    if repeats > MAX_REPEATS:
-        return "pattern has too many repeating parts"
-    return None
+def _data_weight(value: Any) -> int:
+    """Nodes in plain data plus one per 256 characters of text and keys. Iterative."""
+    total = 0
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        total += 1
+        if isinstance(item, str):
+            total += len(item) // 256
+        elif isinstance(item, list):
+            stack.extend(item)
+        elif isinstance(item, dict):
+            total += sum(len(key) // 256 for key in item)
+            stack.extend(item.values())
+    return total
 
 
-def _is_repeat(pattern: str, i: int) -> bool:
-    match = _BRACE.match(pattern, i)
-    return match is not None and (match.group(1) != "" or match.group(2) is not None)
+def _count_nodes(value: Any, limit: int) -> int:
+    """Number of JSON nodes, stopping as soon as ``limit`` is passed."""
+    total = 0
+    stack = [value]
+    while stack and total <= limit:
+        item = stack.pop()
+        total += 1
+        if isinstance(item, list):
+            stack.extend(item)
+        elif isinstance(item, dict):
+            stack.extend(item.values())
+    return total
 
 
-class _TooLong(ValidationError):
-    """Text was too long to match against a pattern."""
+class _Scan:
+    """Checks every keyword value and adds up the work one pass of a schema costs."""
 
-
-def _pattern(validator: Any, pattern: str, instance: Any, schema: Any) -> Iterator[ValidationError]:
-    if not validator.is_type(instance, "string"):
-        return
-    if len(instance) > MAX_PATTERN_INPUT:
-        yield _TooLong("too long")
-    elif re.search(pattern, instance) is None:
-        yield ValidationError("no match")
-
-
-_Validator = validators.extend(Draft202012Validator, {"pattern": _pattern})  # type: ignore[no-untyped-call]
-_META = Draft202012Validator(Draft202012Validator.META_SCHEMA, registry=Registry())
-
-
-# --- checking a schema -------------------------------------------------------------------------
-
-
-def _meta_problems(node: Any, prefix: str) -> list[Problem]:
-    try:
-        found = sorted(
-            _META.iter_errors(node),
-            key=lambda e: (_pointer(e.absolute_path), str(e.validator)),
-        )
-    except RecursionError:  # only if the caller is already very deep in the stack
-        return [_problem(prefix, "schema is too complex to check")]
-    return [
-        _problem(prefix + _pointer(e.absolute_path), f"schema breaks rule {e.validator}")
-        for e in found
-    ]
-
-
-class _Walk:
-    """Explores every schema reachable from the root, in keywords or through references."""
-
-    def __init__(self, root: Any) -> None:
-        self.root = root
+    def __init__(self) -> None:
         self.problems: list[Problem] = []
-        self.paths: dict[int, str] = {}
-        self.edges: dict[int, list[int]] = {}
-        self.dynamic: dict[str, list[int]] = {}
-        self.dynamic_refs: list[tuple[int, str]] = []
-        self._stack: list[tuple[dict[str, Any], str]] = []
-        self._refs: list[tuple[dict[str, Any], str, str]] = []
-        self._resolver: Any = None
-        self._resolver_failed = False
+        self.defs: dict[str, tuple[int, Refs]] = {}
 
-    def run(self) -> list[Problem]:
-        if isinstance(self.root, dict):
-            self._stack.append((self.root, ""))
-        while self._stack or self._refs:
-            while self._stack:
-                self._visit(*self._stack.pop())
-            if self._refs:
-                self._follow(*self._refs.pop(0))
-        for source, ref in self.dynamic_refs:
-            for target in self.dynamic.get(ref[1:], ()):
-                self.edges.setdefault(source, []).append(target)
-        return self.problems
+    def bad(self, path: Path, message: str) -> int:
+        self.problems.append(_problem(path, message))
+        return 1
 
-    def _visit(self, node: dict[str, Any], path: str) -> None:
-        if id(node) in self.paths:
-            return
-        self.paths[id(node)] = path
-        if "$id" in node:
-            self.problems.append(_problem(path + "/$id", "$id is not allowed: links stay inside"))
-        if "$schema" in node and node["$schema"] != DRAFT_URI:
-            self.problems.append(_problem(path + "/$schema", "$schema must be Draft 2020-12"))
-        for keyword in ("$ref", "$dynamicRef"):
-            if keyword in node:
-                ref = node[keyword]
-                if not ref.startswith("#"):
-                    self.problems.append(_problem(f"{path}/{keyword}", "links must start with #"))
-                else:
-                    self._refs.append((node, keyword, f"{path}/{keyword}"))
-        if "$dynamicAnchor" in node:
-            self.dynamic.setdefault(node["$dynamicAnchor"], []).append(id(node))
-        if "pattern" in node:
-            self._check_pattern(node["pattern"], path + "/pattern")
-        for key in node.get("patternProperties", {}):
-            self._check_pattern(key, f"{path}/patternProperties/{_pointer([key])[1:]}")
-        self._push_children(node, path)
+    def schema(self, node: Any, path: Path, refs: Refs, *, root: bool = False) -> int:
+        if isinstance(node, bool):
+            return 1
+        if not isinstance(node, dict):
+            return self.bad(path, "a schema must be an object or a boolean")
+        weight = 0
+        for key in sorted(node):
+            if key not in _KEYWORDS or (key in _ROOT_ONLY and not root):
+                self.bad((*path, "<keyword>"), "keyword is not supported here")
+            else:
+                weight += self.keyword(key, node[key], (*path, key), refs)
+        return weight
 
-    def _check_pattern(self, pattern: str, path: str) -> None:
-        risk = _pattern_risk(pattern)
-        if risk is not None:
-            self.problems.append(_problem(path, risk))
+    def keyword(self, key: str, value: Any, path: Path, refs: Refs) -> int:
+        if key == "properties":
+            if not isinstance(value, dict):
+                return self.bad(path, "must be an object")
+            inner = sum(self.schema(value[name], (*path, "<key>"), refs) for name in sorted(value))
+            return 1 + len(value) + inner
+        if key in ("additionalProperties", "items"):
+            return 1 + self.schema(value, path, refs)
+        if key in ("anyOf", "prefixItems"):
+            if not isinstance(value, list) or not value:
+                return self.bad(path, "must be a nonempty list")
+            return (
+                1 + len(value) + sum(self.schema(v, (*path, i), refs) for i, v in enumerate(value))
+            )
+        if key == "$ref":
+            match = _REF.fullmatch(value) if isinstance(value, str) else None
+            if match is None:
+                return self.bad(path, "a reference must be exactly #/$defs/<name>")
+            refs.append((path, match.group(1)))
+            return 1
+        if key == "$defs":
+            if not isinstance(value, dict):
+                self.bad(path, "must be an object")
+                return 0
+            for name in sorted(value):
+                found: Refs = []
+                self.defs[name] = (self.schema(value[name], (*path, "<key>"), found), found)
+            return 0
+        return self.simple(key, value, path)
 
-    def _push_children(self, node: dict[str, Any], path: str) -> None:
-        for keyword in _SAME_ONE + _DEEPER_ONE:
-            if keyword in node:
-                self._child(node, node[keyword], f"{path}/{keyword}", keyword in _SAME_ONE)
-        for keyword in _SAME_LIST + _DEEPER_LIST:
-            for index, item in enumerate(node.get(keyword, ())):
-                self._child(node, item, f"{path}/{keyword}/{index}", keyword in _SAME_LIST)
-        for keyword in _SAME_MAP + _DEEPER_MAP + (_DEFS,):
-            for name, item in node.get(keyword, {}).items():
-                where = f"{path}/{keyword}{_pointer([name])}"
-                self._child(node, item, where, keyword in _SAME_MAP)
-
-    def _child(self, parent: dict[str, Any], child: Any, path: str, same: bool) -> None:
-        if not isinstance(child, dict):
-            return
-        self._stack.append((child, path))
-        if same:
-            self.edges.setdefault(id(parent), []).append(id(child))
-
-    def _lookup(self, ref: str) -> Any:
-        """The schema a reference points at; None if it does not resolve."""
-        try:
-            if self._resolver is None and not self._resolver_failed:
-                resource = Resource.from_contents(self.root, default_specification=DRAFT202012)
-                self._resolver = Registry().resolver_with_root(resource)
-            return self._resolver.lookup(ref).contents
-        except Exception:  # unresolvable, odd ids, anything: the link is refused
-            self._resolver_failed = True
-            return None
-
-    def _follow(self, node: dict[str, Any], keyword: str, path: str) -> None:
-        ref = node[keyword]
-        if keyword == "$dynamicRef":
-            self.dynamic_refs.append((id(node), ref))
-        target = self._lookup(ref) if not self._resolver_failed else None
-        if target is None:
-            self.problems.append(_problem(path, "reference does not resolve inside this file"))
-        elif isinstance(target, dict):
-            if id(target) not in self.paths:
-                bad = _meta_problems(target, ref)
-                if bad:
-                    self.problems.extend(bad)
-                    return
-                self._stack.append((target, ref))
-            self.edges.setdefault(id(node), []).append(id(target))
-        elif not isinstance(target, bool):
-            self.problems.extend(_meta_problems(target, ref))
+    def simple(self, key: str, value: Any, path: Path) -> int:
+        if key == "$schema":
+            if value != DRAFT_URI:
+                self.bad(path, "$schema must be exactly the Draft 2020-12 address")
+            return 0
+        if key == "type":
+            names = [value] if isinstance(value, str) else value
+            if not (
+                isinstance(names, list)
+                and names
+                and all(isinstance(n, str) and n in _TYPES for n in names)
+                and len(set(names)) == len(names)
+            ):
+                return self.bad(path, "must be a type name or a nonempty list of unique names")
+            return len(names) + (0 if isinstance(value, str) else 1)
+        if key == "required":
+            if not isinstance(value, list) or not all(isinstance(n, str) for n in value):
+                return self.bad(path, "must be a list of text")
+            if len(set(value)) != len(value):
+                self.bad(path, "names must be unique")
+            return 1 + len(value)
+        if key in _COUNTS:
+            if type(value) is not int or not 0 <= value <= _MAX_COUNT:
+                self.bad(path, "must be a whole number from 0 to 2147483647")
+            return 1
+        if key in _NUMBERS:
+            if isinstance(value, bool) or not isinstance(value, int | float):
+                self.bad(path, "must be a number")
+            return 1
+        if key in ("enum", "const"):
+            if key == "enum" and not isinstance(value, list):
+                return self.bad(path, "must be a list")
+            return 1 + _data_weight(value)
+        if key in _TEXT and not isinstance(value, str):
+            self.bad(path, "must be text")
+        if key == "examples" and not isinstance(value, list):
+            self.bad(path, "must be a list")
+        return 1 if key == "format" else 0  # title, description, default, examples: notes only
 
 
-def _graph_problems(walk: _Walk) -> list[Problem]:
-    """Reject loops that never look deeper into the value, and runaway expansion."""
-    color: dict[int, int] = {}
-    size: dict[int, int] = {}
-    height: dict[int, int] = {}
-    for start in walk.paths:
-        if start in color:
-            continue
-        color[start] = 1
-        stack = [(start, iter(walk.edges.get(start, ())))]
-        while stack:
-            node, children = stack[-1]
-            child = next(children, None)
+def _expand(scan: _Scan, weight: int, refs: Refs) -> tuple[list[Problem], int]:
+    """Resolve references, refuse cycles, and total the weight with every use counted."""
+    every = [refs, *(inner for _, inner in scan.defs.values())]
+    missing = [
+        _problem(p, "reference does not resolve") for r in every for p, n in r if n not in scan.defs
+    ]
+    if missing:
+        return missing, 0
+    state: dict[str, int] = {}
+    total: dict[str, int] = {}
+    for start in sorted(scan.defs):
+        state.setdefault(start, 1)
+        stack = [(start, iter([n for _, n in scan.defs[start][1]]))]
+        while stack and total.get(start) is None:
+            name, pending = stack[-1]
+            child = next(pending, None)
             if child is None:
                 stack.pop()
-                kids = walk.edges.get(node, ())
-                size[node] = min(MAX_EXPANSION, 1 + sum(size[k] for k in kids))
-                height[node] = 1 + max((height[k] for k in kids), default=0)
-                color[node] = 2
-            elif color.get(child) == 1:
-                message = "schema recurses without looking deeper into the value"
-                return [_problem(walk.paths[child], message)]
-            elif child not in color:
-                color[child] = 1
-                stack.append((child, iter(walk.edges.get(child, ()))))
-    out: list[Problem] = []
-    for node, path in walk.paths.items():
-        if height[node] > MAX_CHAIN:
-            out.append(_problem(path, "references are chained too deeply"))
-            break
-    for node, path in walk.paths.items():
-        if size[node] >= MAX_EXPANSION:
-            out.append(_problem(path, "schema is too large once references are expanded"))
-            break
-    return out
+                own, inner = scan.defs[name]
+                total[name] = min(MAX_EXPANDED + 1, own + sum(total[n] for _, n in inner))
+                state[name] = 2
+            elif state.get(child) == 1:
+                return [_problem((), "a reference cycle: the schema recurses without end")], 0
+            elif child not in state:
+                state[child] = 1
+                stack.append((child, iter([n for _, n in scan.defs[child][1]])))
+    expanded = weight + sum(total[n] for _, n in refs)
+    if expanded > MAX_EXPANDED:
+        return [_problem((), "schema is too large once references are expanded")], 0
+    return [], expanded
+
+
+def _analyze(schema: Any) -> tuple[list[Problem], int]:
+    """Problems with a schema, or (empty list, its expanded weight)."""
+    try:
+        raw = canonical_json(schema)
+    except FlowError as exc:
+        return [_problem((), f"schema is not plain JSON: {exc.problems[0].message}")], 0
+    if len(raw) > MAX_SCHEMA_BYTES:
+        return [_problem((), "schema is too large")], 0
+    if _count_nodes(schema, MAX_SCHEMA_NODES) > MAX_SCHEMA_NODES:
+        return [_problem((), "schema has too many parts")], 0
+    scan = _Scan()
+    refs: Refs = []
+    weight = scan.schema(schema, (), refs, root=True)
+    if scan.problems:
+        return sorted(scan.problems, key=lambda p: (p.path, p.message)), 0
+    return _expand(scan, weight, refs)
 
 
 def check_schema(schema: JsonValue) -> tuple[Problem, ...]:
-    """Check a schema offline. An empty result means it is a usable Draft 2020-12 schema."""
-    try:
-        canonical_json(schema)
-    except FlowError as exc:
-        return (_problem("", f"schema is not plain JSON: {exc.problems[0].message}"),)
-    bad = _meta_problems(schema, "")
-    if bad:
-        return tuple(bad)
-    walk = _Walk(schema)
-    problems = walk.run()
-    if problems:
-        return tuple(problems)
-    return tuple(_graph_problems(walk))
+    """Check a schema offline. An empty result means it uses only supported, bounded rules."""
+    return tuple(_analyze(schema)[0])
 
 
 # --- checking a value --------------------------------------------------------------------------
 
 
-def _long_keys(value: Any) -> bool:
+def _value_units(value: Any) -> int:
+    """Value units (nodes plus text length / 256), or -1 once ``MAX_VALUE_NODES`` is passed."""
+    units = nodes = 0
     stack = [value]
     while stack:
         item = stack.pop()
-        if isinstance(item, dict):
-            if any(len(key) > MAX_PATTERN_INPUT for key in item):
-                return True
-            stack.extend(item.values())
+        nodes += 1
+        if nodes > MAX_VALUE_NODES:
+            return -1
+        units += 1
+        if isinstance(item, str):
+            units += len(item) // 256
         elif isinstance(item, list):
             stack.extend(item)
-    return False
+        elif isinstance(item, dict):
+            units += sum(len(key) // 256 for key in item if isinstance(key, str))
+            stack.extend(item.values())
+    return units
+
+
+def _limit(message: str) -> tuple[Problem, ...]:
+    return (Problem("E_VALUE", "", message),)
 
 
 def validate(schema: JsonValue, value: JsonValue) -> tuple[Problem, ...]:
     """Check ``value`` against ``schema``, offline. An empty result means the value is valid."""
-    problems = check_schema(schema)
+    problems, weight = _analyze(schema)
     if problems:
-        return problems
+        return tuple(problems)
+    units = _value_units(value)
+    if units < 0:
+        return _limit("value has too many parts")
     try:
-        canonical_json(value)
+        raw = canonical_json(value)
     except FlowError as exc:
         return exc.problems
-    if b'"patternProperties"' in canonical_json(schema) and _long_keys(value):
-        message = "a property name is too long to check against a pattern"
-        return (Problem("E_VALUE", "", message),)
+    if len(raw) > MAX_VALUE_BYTES:
+        return _limit("value is too large")
+    if weight * units > MAX_WORK:
+        return _limit("schema and value together need too much work")
     try:
         errors = sorted(
-            _Validator(schema, registry=Registry()).iter_errors(value),
+            Draft202012Validator(cast(Any, schema), registry=Registry()).iter_errors(value),
             key=lambda e: (
-                _pointer(e.absolute_path),
+                "/".join(map(str, e.absolute_path)),
                 str(e.validator),
-                _pointer(e.absolute_schema_path),
+                "/".join(map(str, e.absolute_schema_path)),
             ),
         )
-    except Exception:  # recursion, resolver or engine failures: never show their text
-        return (_problem("", "the schema could not be evaluated"),)
-    return tuple(_value_problem(error) for error in errors)
-
-
-def _value_problem(error: ValidationError) -> Problem:
-    path = _pointer(error.absolute_path)
-    if isinstance(error, _TooLong):
-        return Problem("E_VALUE", path, "text is too long to check against a pattern")
-    if error.validator is None:
-        return Problem("E_VALUE", path, "the schema allows no value here")
-    return Problem("E_VALUE", path, f"value breaks rule {error.validator}")
+    except Exception:  # recursion or engine failures: never show their text
+        return (_problem((), "the schema could not be evaluated"),)
+    return tuple(
+        Problem(
+            "E_VALUE",
+            "".join(f"/{p}" if isinstance(p, int) else "/<key>" for p in e.absolute_path),
+            "the schema allows no value here"
+            if e.validator is None
+            else f"value breaks rule {e.validator}",
+        )
+        for e in errors
+    )
