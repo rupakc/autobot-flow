@@ -95,7 +95,7 @@ RETRY_STATUSES = frozenset({408, 429, 618})  # 618: an expired signed redirect l
 def _retryable(exc: BaseException) -> bool:
     """Temporary failures only. 404, 401, 403 and other client errors are final."""
     if isinstance(exc, urllib.error.HTTPError):
-        return exc.code in RETRY_STATUSES or exc.code >= 500
+        return exc.code in RETRY_STATUSES or 500 <= exc.code <= 599
     return isinstance(exc, OSError | http.client.HTTPException)  # connection, timeout, truncated
 
 

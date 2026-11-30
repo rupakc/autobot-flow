@@ -133,7 +133,7 @@ def test_an_expired_redirect_link_is_retried_from_the_original_url(
     assert waits == [1.0]
 
 
-@pytest.mark.parametrize("code", [404, 401, 403, 400, 410])
+@pytest.mark.parametrize("code", [404, 401, 403, 400, 410, 600])
 def test_final_client_errors_are_not_retried(
     fg: ModuleType, serve: Callable[..., Server], tmp_path: Path, code: int
 ) -> None:
