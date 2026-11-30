@@ -26,6 +26,32 @@ make check
 
 ## Before a push (maintainers)
 
-Commit all changes, then run `make prepush` (or `make prepush REFS="main v0.1.0"`). It needs a clean
-working tree, scans the full history of every ref, and fails if the term list, gitleaks or a ref is
-missing. The first run downloads a pinned gitleaks release into `.tools/` and checks its SHA-256.
+Commit all changes, then run `make prepush` (or `make prepush REFS="main v0.1.0"`; refs are passed
+as data and the default is the current branch). It needs a clean working tree and fails if the term
+list, gitleaks, git or a ref is missing. It runs `scripts/prepush.py`, which:
+
+- scans the full history of each ref (every file version, path, commit, author and tag message,
+  and the ref names) for private terms, and
+- writes every file version, commit and tag object reachable from the refs to a private temporary
+  folder under its object ID and scans them with the pinned gitleaks (`gitleaks:allow` comments are
+  ignored, all matches are redacted, and no ignore file or allowlist is accepted).
+
+The first run downloads a pinned gitleaks release into `.tools/` and checks its SHA-256.
+
+## What the scanners do not catch
+
+- Private terms: base64, hex, percent, escape and entity encodings are not decoded; terms split
+  by other characters, other ciphers, text inside images or PDFs, and archive formats other than
+  zip, tar, gzip, bzip2, xz and lzma (these fail the scan instead). Objects not reachable from the
+  scanned refs (reflog, stash) are not scanned.
+- Secrets: compressed archives and images are not opened by the secret scan.
+- Limits (reaching one fails the scan): 64 MiB per file version or archive expansion, 1 GiB read in
+  one run, 900 seconds, 10,000 archive members, 5 nested archive levels.
+
+## Continuous integration
+
+Pull requests never receive the term list. They show a job named `private-terms-not-run`, which says
+the scan did not run; it is not a pass. The real scan (`private-terms-main`, in
+`.github/workflows/private-terms.yml`) runs only on pushes to `main` and fails if the secret is
+missing. Do not make either job a required check on pull requests: a skipped or not-run job must
+never stand in for the real scan.

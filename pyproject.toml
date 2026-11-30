@@ -29,6 +29,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "coverage>=7.10",
     "import-linter>=2.0",
     "mypy>=1.10",
     "pip-audit>=2.7",
@@ -52,7 +53,9 @@ pythonpath = ["tests/unit"]
 
 [tool.coverage.run]
 branch = true
-source = ["autobot_flow"]
+source = ["autobot_flow", "scripts"]
+parallel = true
+patch = ["subprocess"]
 
 [tool.coverage.report]
 fail_under = 95

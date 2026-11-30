@@ -34,9 +34,10 @@ is in `docs/superpowers/plans/`. The project is pre-release.
 
 - `make check`: format check, lint, strict types, import rules, tests with at least 95% branch
   coverage, private-term scan.
-- `make prepush [REFS="main v0.1.0"]`: clean tree required; full-history private-term scan
-  (`--require-terms --history --commit-messages`) and a full-history gitleaks scan of each ref.
-  It fails if the term list, gitleaks or a ref is missing.
+- `make prepush [REFS="main v0.1.0"]` (runs `scripts/prepush.py`): clean tree required;
+  full-history private-term scan (`--require-terms --history --commit-messages`) and a gitleaks
+  scan of every file version, commit and tag reachable from each ref. It fails if the term list,
+  gitleaks, git or a ref is missing. Never put a ref into a shell command line.
 
 ## Workflow: Elephant-Goldfish cycle
 

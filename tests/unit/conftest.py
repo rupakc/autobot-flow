@@ -14,6 +14,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = ROOT / "scripts"
+sys.path.insert(0, str(SCRIPTS))  # scripts import their sibling helper modules
 FAKE_TERM = "acme-internal"
 
 RunScript = Callable[..., "subprocess.CompletedProcess[str]"]
@@ -33,18 +34,6 @@ def pt() -> ModuleType:
     return load_script("check_private_terms")
 
 
-@pytest.fixture(autouse=True)
-def _never_use_the_real_term_list(
-    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
-) -> None:
-    """In-process code must not find the real list: point HOME at an empty folder."""
-    home = tmp_path_factory.mktemp("isolated-home")
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("USERPROFILE", str(home))
-    monkeypatch.delenv("AUTOBOT_FLOW_PRIVATE_TERMS_FILE", raising=False)
-    monkeypatch.delenv("AUTOBOT_FLOW_PRIVATE_TERMS", raising=False)
-
-
 @pytest.fixture
 def cfg(tmp_path: Path) -> Path:
     path = tmp_path / "cfg"
@@ -60,7 +49,8 @@ def work(tmp_path: Path) -> Path:
 
 
 def _env(home: Path) -> dict[str, str]:
-    env = {k: v for k, v in os.environ.items() if not k.startswith("AUTOBOT_FLOW_")}
+    hostile = ("AUTOBOT_FLOW_", "GIT_", "GITLEAKS_")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(hostile)}
     env.update(
         HOME=str(home),
         USERPROFILE=str(home),

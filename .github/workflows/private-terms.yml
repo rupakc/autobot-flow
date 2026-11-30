@@ -1,0 +1,32 @@
+name: private-terms
+
+# Runs only on pushes to main, where the secret is available. Pull requests never get the secret
+# (see ci.yml, job private-terms-not-run). Do not make this a required check on pull requests.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  private-terms-main:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.12"
+      - name: Scan the working tree, full history and commit metadata
+        env:
+          AUTOBOT_FLOW_PRIVATE_TERMS: ${{ secrets.AUTOBOT_FLOW_PRIVATE_TERMS }}
+        run: |
+          if [ -z "$AUTOBOT_FLOW_PRIVATE_TERMS" ]; then
+            echo "::error::AUTOBOT_FLOW_PRIVATE_TERMS is not set; the private-term check cannot run"
+            exit 1
+          fi
+          uv run --no-project python scripts/check_private_terms.py --require-terms --history --commit-messages --ref HEAD
