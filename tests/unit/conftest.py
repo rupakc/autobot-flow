@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import os
 import subprocess
 import sys
@@ -12,26 +11,29 @@ from types import ModuleType
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
-SCRIPTS = ROOT / "scripts"
-sys.path.insert(0, str(SCRIPTS))  # scripts import their sibling helper modules
-FAKE_TERM = "acme-internal"
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import isolation
 
-RunScript = Callable[..., "subprocess.CompletedProcess[str]"]
+isolation.isolate()
 
-
-def load_script(name: str) -> ModuleType:
-    spec = importlib.util.spec_from_file_location(name, SCRIPTS / f"{name}.py")
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
+from support import FAKE_TERM, ROOT, SCRIPTS, RunScript, load_script  # noqa: E402,F401
 
 
 @pytest.fixture(scope="session")
 def pt() -> ModuleType:
     return load_script("check_private_terms")
+
+
+@pytest.fixture(autouse=True)
+def _per_test_home(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """Each test gets its own empty HOME and no term or repository variables."""
+    home = tmp_path_factory.mktemp("home")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    for key in ("AUTOBOT_FLOW_PRIVATE_TERMS_FILE", "AUTOBOT_FLOW_PRIVATE_TERMS", "REFS"):
+        monkeypatch.delenv(key, raising=False)
 
 
 @pytest.fixture

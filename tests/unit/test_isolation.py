@@ -9,13 +9,14 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from conftest import ROOT
+from support import ROOT
 
 
 def test_environment_is_isolated(repo: Path, git: Callable[..., str]) -> None:
     """Probe: also runs inside a nested pytest started with a hostile environment."""
     assert not [k for k in os.environ if k.startswith(("GIT_DIR", "GIT_WORK", "GIT_INDEX"))]
     assert not [k for k in os.environ if k.startswith("AUTOBOT_FLOW_PRIVATE_TERMS")]
+    assert "REFS" not in os.environ
     home = Path(os.environ["HOME"])
     assert home.is_dir()
     assert list(home.iterdir()) == []
@@ -36,7 +37,14 @@ def _head(path: Path) -> str:
     ).stdout.strip()
 
 
-def test_hostile_environment_cannot_reach_another_repository(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "extra",
+    [[], ["--confcutdir=tests/unit"], ["--confcutdir=tests/unit", "--rootdir=tests/unit"]],
+    ids=["default", "confcutdir", "confcutdir-and-rootdir"],
+)
+def test_hostile_environment_cannot_reach_another_repository(
+    tmp_path: Path, extra: list[str]
+) -> None:
     victim = tmp_path / "victim"
     victim.mkdir()
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
@@ -59,6 +67,7 @@ def test_hostile_environment_cannot_reach_another_repository(tmp_path: Path) -> 
         GIT_WORK_TREE=str(victim),
         GIT_INDEX_FILE=str(victim / ".git" / "index"),
         AUTOBOT_FLOW_PRIVATE_TERMS="hostile-fake-term",
+        REFS="hostile-ref",
         AUTOBOT_FLOW_PRIVATE_TERMS_FILE=str(tmp_path / "absent.txt"),
         HOME=str(tmp_path / "somebody-elses-home"),
         USERPROFILE=str(tmp_path / "somebody-elses-home"),
@@ -71,6 +80,7 @@ def test_hostile_environment_cannot_reach_another_repository(tmp_path: Path) -> 
             "-q",
             "-p",
             "no:cacheprovider",
+            *extra,
             "tests/unit/test_isolation.py::test_environment_is_isolated",
         ],
         cwd=ROOT,

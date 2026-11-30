@@ -11,7 +11,7 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
-from conftest import load_script
+from support import load_script
 
 
 @pytest.fixture(scope="module")

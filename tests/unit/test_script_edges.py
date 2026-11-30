@@ -11,8 +11,8 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
-from conftest import FAKE_TERM, SCRIPTS, RunScript, load_script
 from helpers import Git, assert_found, commit, expect, make_zip
+from support import FAKE_TERM, SCRIPTS, RunScript, load_script
 
 # --- check_private_terms -------------------------------------------------------------
 
@@ -62,12 +62,16 @@ def test_option_errors_exit_2(run_script: RunScript, work: Path, tmp_path: Path)
     assert run_script("--path", str(work), "--ref", "main").returncode == 2
 
 
-def test_full_object_ids_are_accepted_as_refs(run_script: RunScript, repo: Path, git: Git) -> None:
+def test_object_ids_are_tips_not_refs(run_script: RunScript, repo: Path, git: Git) -> None:
     (repo / "a.txt").write_text("fine\n", encoding="utf-8")
     commit(git, "ok")
     sha = git("rev-parse", "HEAD")
-    result = run_script("--path", str(repo), "--history", "--commit-messages", "--ref", sha)
-    assert result.returncode == 0, result.stdout + result.stderr
+    args = ("--path", str(repo), "--history", "--commit-messages")
+    ok = run_script(*args, "--tip", sha, "--ref", "refs/heads/main")
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    assert run_script(*args, "--ref", sha).returncode == 2  # an ID is not a branch or tag name
+    assert run_script(*args, "--tip", sha[:10]).returncode == 2  # tips are full IDs
+    assert run_script(*args, "--tip", "0" * 40).returncode == 2  # and must exist
 
 
 def test_scripts_run_as_programs(tmp_path: Path) -> None:

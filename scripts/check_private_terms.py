@@ -1,15 +1,28 @@
 #!/usr/bin/env python3
-"""Look for private terms in files, archives and git history without ever printing them.
+"""Look for private terms in a repository and its history without ever printing them.
 
 Terms come from, in order: the file named by AUTOBOT_FLOW_PRIVATE_TERMS_FILE, the
 newline-separated AUTOBOT_FLOW_PRIVATE_TERMS, then ~/.autobot-flow-private/terms.txt (taken from
 the HOME or USERPROFILE variable only). Output names locations (path and line) and never a term:
 a path or ref name that matches is replaced by a numbered placeholder.
 
-Matching is case-insensitive, NFKC-normalized and ignores zero-width characters. Contents are
-read as UTF-8, Latin-1, Windows-1252, UTF-16 and UTF-32. Encoded terms (base64, hex, percent,
-escapes, entities) are NOT detected. Archives (zip, tar, gzip, bzip2, xz, lzma) are opened
-recursively within fixed limits; other archive formats and any limit reached are errors.
+Two modes:
+- Repository mode (no --path, or --history/--commit-messages): scans the files git would commit
+  (tracked plus untracked and not ignored) and, with --history, every file version and path in the
+  selected refs. Every file must be strict UTF-8 text without control characters (tab, LF, FF and
+  CR excepted); anything else is an ERROR, so no archive or other encoding is ever searched.
+- Build-output mode (--path DIR alone): walks a folder such as dist/ or a built site. Archives
+  (zip, whl, jar, egg, tar, gz, tgz, bz2, tbz, tbz2, xz, txz, lzma, tlz) are opened recursively
+  and text is also read as Latin-1, Windows-1252, UTF-16 and UTF-32. Other known archive suffixes
+  and headers fail closed (7z, rar, zst, tzst, lz4, lz, lzo, z, br, cab, cpio, deb, rpm, ar).
+  Formats not listed here, including ones with no recognizable header, are not detected.
+
+Matching is case-insensitive, NFKC-normalized and ignores zero-width characters. Encoded terms
+(base64, hex, percent, escapes, entities) are NOT detected.
+
+Refs are full names (refs/heads/..., refs/tags/...) or short names that match exactly one branch or
+tag. The repository must have complete local history (no shallow clone, grafts, partial clone or
+alternates). --tip takes full object IDs that were resolved earlier, so every scanner sees the same.
 
 Exit codes: 0 clean or not_run, 1 findings or errors, 2 configuration or usage error.
 """
@@ -28,7 +41,7 @@ import tarfile
 import time
 import unicodedata
 import zipfile
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO
@@ -38,9 +51,7 @@ import git_safe
 ENV_FILE = "AUTOBOT_FLOW_PRIVATE_TERMS_FILE"
 ENV_TERMS = "AUTOBOT_FLOW_PRIVATE_TERMS"
 
-SKIP_ANYWHERE = frozenset({".git", "__pycache__"})
-SKIP_AT_ROOT_PREFIXES = (".venv", ".tools", ".superpowers", ".mypy_cache", ".ruff_cache")
-SKIP_AT_ROOT = frozenset({".pytest_cache", "htmlcov"})
+SKIP_ANYWHERE = frozenset({".git", "__pycache__"})  # build-output mode only
 
 # Limits. Reaching any of them is an error (exit 1), never a pass.
 CHUNK = 1 << 20  # bytes decoded and searched at a time
@@ -50,6 +61,7 @@ MAX_TOTAL = 1 << 30  # everything read in one run, including history and archive
 MAX_SECONDS = 900  # wall-clock time for one run
 MAX_MEMBERS = 10_000  # entries in one archive
 MAX_DEPTH = 5  # archives inside archives
+MAX_PATHS = 1_000_000  # distinct paths walked in history
 
 UNSUPPORTED_MAGIC = (
     b"7z\xbc\xaf\x27\x1c",
@@ -57,17 +69,21 @@ UNSUPPORTED_MAGIC = (
     b"\x28\xb5\x2f\xfd",  # zstandard
     b"\x04\x22\x4d\x18",  # lz4
     b"LZIP",
+    b"\x89LZO\x00",  # lzop
     b"\x1f\x9d",  # compress
     b"MSCF",  # cab
     b"!<arch>\n",  # ar / deb
     b"\xed\xab\xee\xdb",  # rpm
 )
-UNSUPPORTED_SUFFIXES = (".7z", ".rar", ".zst", ".lz4", ".lz", ".z", ".cab", ".cpio", ".deb", ".rpm")
+UNSUPPORTED_SUFFIXES = (
+    ".7z", ".rar", ".zst", ".tzst", ".lz4", ".lz", ".lzo", ".z", ".br",
+    ".cab", ".cpio", ".deb", ".rpm",
+)  # fmt: skip
 STREAM_FORMATS = {
     "zip": ((b"PK\x03\x04", b"PK\x05\x06"), (".zip", ".whl", ".jar", ".egg")),
     "gzip": ((b"\x1f\x8b",), (".gz", ".tgz")),
-    "bz2": ((b"BZh",), (".bz2", ".tbz2")),
-    "xz": ((b"\xfd7zXZ\x00",), (".xz", ".txz", ".lzma")),  # lzma.open also reads legacy .lzma
+    "bz2": ((b"BZh",), (".bz2", ".tbz2", ".tbz")),
+    "xz": ((b"\xfd7zXZ\x00",), (".xz", ".txz", ".lzma", ".tlz")),  # lzma.open reads legacy LZMA too
 }
 OPENERS: dict[str, Callable[[IO[bytes]], IO[bytes]]] = {
     "gzip": gzip.open,  # type: ignore[dict-item]
@@ -119,7 +135,7 @@ def _read_terms_file(path: Path) -> list[str]:
 
 
 def _clean_terms(text: str) -> list[str]:
-    if "\x00" in text or "�" in text:
+    if "\x00" in text or "\ufffd" in text:
         raise ConfigError("term list contains NUL or replacement characters (wrong encoding?)")
     lines = (line.strip() for line in text.splitlines())
     terms = [line for line in lines if line and not line.startswith("#")]
@@ -169,6 +185,10 @@ class Scanner:
         """Start a new top-level object (file or history blob)."""
         self.local = self.members = 0
 
+    def tick(self) -> None:
+        if time.monotonic() > self.deadline:
+            raise LimitError("time limit reached")
+
     def charge(self, size: int) -> None:
         self.total += size
         self.local += size
@@ -176,8 +196,7 @@ class Scanner:
             raise LimitError("whole-scan size limit reached")
         if self.local > MAX_OBJECT:
             raise LimitError("archive expands too much")
-        if time.monotonic() > self.deadline:
-            raise LimitError("time limit reached")
+        self.tick()
 
     def read_capped(self, stream: IO[bytes]) -> bytes:
         out = bytearray()
@@ -194,22 +213,22 @@ class Scanner:
         lines = _norm(text).split("\n")
         return {n for n, line in enumerate(lines, 1) if any(t in line for t in self.terms)}
 
-    def _window_hits(self, window: bytes) -> set[int]:
+    def _window_hits(self, window: bytes, legacy: bool) -> set[int]:
         texts = [window.decode("utf-8", "replace")]
-        if not window.isascii():
+        if legacy and not window.isascii():
             texts += [window.decode("latin-1"), window.decode("cp1252", "replace")]
-        if b"\x00" in window:
+        if legacy and b"\x00" in window:
             for encoding, offsets in (("utf-16-le", (0, 1)), ("utf-16-be", (0, 1))):
                 texts += [window[o:].decode(encoding, "replace") for o in offsets]
             texts += [window.decode(e, "replace") for e in ("utf-32-le", "utf-32-be")]
         return set().union(*(self.text_hits(t) for t in texts))
 
-    def bytes_hits(self, data: bytes) -> set[int]:
+    def bytes_hits(self, data: bytes, legacy: bool = False) -> set[int]:
         hits: set[int] = set()
         base = 0
         for pos in range(0, max(len(data), 1), CHUNK):
             window = data[pos : pos + CHUNK + OVERLAP]
-            hits |= {base + n for n in self._window_hits(window)}
+            hits |= {base + n for n in self._window_hits(window, legacy)}
             base += data.count(b"\n", pos, pos + CHUNK)
         return hits
 
@@ -225,10 +244,20 @@ class Scanner:
         rep.hit(shown)
         return shown
 
-    # blobs and archives
+    def scan_text_blob(self, rep: Report, loc: str, data: bytes) -> None:
+        """Repository content: strict UTF-8 text only, anything else blocks the scan."""
+        problem = git_safe.text_problem(data)
+        if problem:
+            rep.error(loc, f"not a text file ({problem}); the repository must hold only UTF-8 text")
+            return
+        lines = self.bytes_hits(data)
+        if lines:
+            rep.hit(loc, lines)
+
+    # build-output mode: folders with archives and legacy encodings
 
     def scan_blob(self, rep: Report, loc: str, name: str, data: bytes, depth: int) -> None:
-        lines = self.bytes_hits(data)
+        lines = self.bytes_hits(data, legacy=True)
         if lines:
             rep.hit(loc, lines)
         try:
@@ -275,12 +304,12 @@ class Scanner:
 
     def _scan_zip(self, rep: Report, loc: str, data: bytes, depth: int) -> None:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            if archive.comment and self.bytes_hits(archive.comment):
+            if archive.comment and self.bytes_hits(archive.comment, legacy=True):
                 rep.hit(f"{loc} (archive comment)")
             for info in archive.infolist():
                 self._count_member()
                 shown = self.named(rep, info.filename, f"{loc}!")
-                if info.comment and self.bytes_hits(info.comment):
+                if info.comment and self.bytes_hits(info.comment, legacy=True):
                     rep.hit(f"{shown} (comment)")
                 if info.flag_bits & 0x1:
                     rep.error(shown, "encrypted archive member")
@@ -299,23 +328,25 @@ class Scanner:
                         rep, shown, info.name, depth, lambda i=info: archive.extractfile(i)
                     )  # type: ignore[misc,arg-type,return-value]
 
-    # working tree
-
     def scan_tree(self, rep: Report, root: Path) -> None:
         for current, dirs, files in os.walk(root, followlinks=False):
-            at_root = Path(current) == root
-            dirs[:] = sorted(
-                d
-                for d in dirs
-                if d not in SKIP_ANYWHERE
-                and not (at_root and (d in SKIP_AT_ROOT or d.startswith(SKIP_AT_ROOT_PREFIXES)))
-            )
+            dirs[:] = sorted(d for d in dirs if d not in SKIP_ANYWHERE)
             for entry in [*dirs, *sorted(files)]:
                 path = Path(current) / entry
                 shown = self.named(rep, path.relative_to(root).as_posix())
-                self._scan_entry(rep, path, shown, entry)
+                self._scan_entry(
+                    rep, path, shown, lambda p, s, e=entry: self._build_file(rep, p, s, e)
+                )
 
-    def _scan_entry(self, rep: Report, path: Path, shown: str, entry: str) -> None:
+    def _build_file(self, rep: Report, path: Path, shown: str, entry: str) -> None:
+        self.begin()
+        data = path.read_bytes()
+        self.charge(len(data))
+        self.scan_blob(rep, shown, entry, data, 0)
+
+    def _scan_entry(
+        self, rep: Report, path: Path, shown: str, handle: Callable[[Path, str], None]
+    ) -> None:
         try:
             info = path.lstat()
             if stat.S_ISLNK(info.st_mode):
@@ -326,28 +357,55 @@ class Scanner:
             elif info.st_size > MAX_OBJECT:
                 rep.error(shown, "file too large to scan")
             else:
-                self.begin()
-                data = path.read_bytes()
-                self.charge(len(data))
-                self.scan_blob(rep, shown, entry, data, 0)
+                handle(path, shown)
         except OSError as exc:
             rep.error(shown, f"unreadable ({type(exc).__name__})")
 
-    # git history
+    # repository mode
+
+    def scan_worktree(self, rep: Report, repo: Path) -> None:
+        """Scan the files git would commit: tracked, plus untracked and not ignored."""
+        listing = git_safe.run(repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+        for raw in listing.split(b"\0"):
+            if not raw:
+                continue
+            name = os.fsdecode(raw)
+            path = repo / name
+            if not path.is_symlink() and not path.exists():
+                continue  # tracked but deleted: git status reports it
+            shown = self.named(rep, name)
+            self._scan_entry(rep, path, shown, lambda p, s: self._text_file(rep, p, s))
+
+    def _text_file(self, rep: Report, path: Path, shown: str) -> None:
+        self.begin()
+        data = path.read_bytes()
+        self.charge(len(data))
+        self.scan_text_blob(rep, shown, data)
 
     def scan_git(
-        self, rep: Report, repo: Path, refs: Sequence[str], *, history: bool, messages: bool
+        self,
+        rep: Report,
+        repo: Path,
+        tips: Sequence[str],
+        names: Sequence[str],
+        *,
+        history: bool,
+        messages: bool,
     ) -> None:
-        tips = [git_safe.resolve(repo, ref) for ref in refs] or git_safe.all_tips(repo)
+        """Scan the history reachable from the given object IDs (already resolved by the caller)."""
+        git_safe.require_complete_history(repo)
         if messages:
-            for name in refs or git_safe.ref_names(repo):
+            for name in names:
                 self.named(rep, name, "ref name ")
-        first_path = dict(git_safe.rev_list_objects(repo, tips))
-        wanted = dict.fromkeys(
-            [*(c for t in tips for c in git_safe.tag_chain(repo, t)), *first_path]
-        )
-        trees: dict[str, list[tuple[str, bytes, str]]] = {}
         roots: list[str] = []
+        tags: list[str] = []
+        for tip in tips:
+            chain, kind, target = git_safe.tag_chain(repo, tip)
+            tags += chain
+            if kind == "tree":
+                roots.append(target)  # a tag can point straight at a tree
+        wanted = dict.fromkeys([*tags, *tips, *git_safe.rev_list_objects(repo, tips)])
+        trees: dict[str, list[tuple[str, bytes, str]]] = {}
         for sha, kind, body in git_safe.batch(repo, list(wanted), MAX_OBJECT):
             self.begin()
             if body is None:
@@ -357,17 +415,11 @@ class Scanner:
             if kind == "commit":
                 roots.append(body[5 : 5 + len(sha)].decode())
             if kind in ("commit", "tag") and messages:
-                lines = self.bytes_hits(body)
-                if lines:
-                    rep.hit(f"{kind} {sha[:8]}", lines)
+                self.scan_text_blob(rep, f"{kind} {sha[:8]}", body)
             elif kind == "tree" and history:
-                trees[sha] = list(_tree_entries(body, len(sha) // 2))
+                trees[sha] = list(git_safe.tree_entries(body, len(sha) // 2))
             elif kind == "blob" and history:
-                path = first_path.get(sha, "")
-                shown = f"history blob {sha[:8]}"
-                if path and not self.name_hit(path):
-                    shown += f" ({path})"
-                self.scan_blob(rep, shown, os.path.basename(path), body, 0)
+                self.scan_text_blob(rep, f"history blob {sha[:8]}", body)
         if history:
             self._walk_trees(rep, roots, trees)
 
@@ -378,12 +430,18 @@ class Scanner:
         visited: set[tuple[str, str]] = set()
         checked: set[str] = set()
         stack = [(root, "") for root in roots]
+        steps = 0
         while stack:
             tree, prefix = stack.pop()
             if (tree, prefix) in visited:
                 continue
             visited.add((tree, prefix))
             for name, mode, sha in trees.get(tree, ()):
+                steps += 1
+                if steps % 1000 == 0:
+                    self.tick()
+                if steps > MAX_PATHS:
+                    raise LimitError("too many paths in history")
                 path = prefix + name
                 if path not in checked:
                     checked.add(path)
@@ -407,26 +465,17 @@ def _sniff(name: str, data: bytes) -> str | None:
     return None
 
 
-def _tree_entries(body: bytes, hash_len: int) -> Iterator[tuple[str, bytes, str]]:
-    position = 0
-    while position < len(body):
-        space = body.index(b" ", position)
-        nul = body.index(b"\x00", space)
-        name = body[space + 1 : nul].decode("utf-8", "surrogateescape")
-        yield name, body[position:space], body[nul + 1 : nul + 1 + hash_len].hex()
-        position = nul + 1 + hash_len
-
-
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
-    parser.add_argument("--path", default=".", help="folder (or git repository) to scan")
+    parser.add_argument("--path", help="folder to scan; alone it means build-output mode")
     parser.add_argument("--history", action="store_true", help="scan contents and paths in history")
     parser.add_argument(
         "--commit-messages",
         action="store_true",
         help="scan commit and tag objects (messages, author, committer) and ref names",
     )
-    parser.add_argument("--ref", action="append", default=[], help="ref to scan (default: all)")
+    parser.add_argument("--ref", action="append", default=[], help="branch or tag (default: all)")
+    parser.add_argument("--tip", action="append", default=[], help="full object ID (see above)")
     parser.add_argument("--require-terms", action="store_true", help="fail when no list exists")
     args = parser.parse_args(argv)
 
@@ -438,17 +487,32 @@ def main(argv: Sequence[str] | None = None) -> int:
                 raise ConfigError("no private term list is configured")
             print("private-terms: not_run (no term list configured; nothing was checked)")
             return 0
-        root = Path(args.path)
+        root = Path(args.path or ".")
         if not root.is_dir():
             raise ConfigError("--path is not a folder")
-        if args.ref and not (args.history or args.commit_messages):
-            raise ConfigError("--ref needs --history or --commit-messages")
+        git_mode = args.history or args.commit_messages
+        if (args.ref or args.tip) and not git_mode:
+            raise ConfigError("--ref and --tip need --history or --commit-messages")
         scanner = Scanner(terms)
+        build_output = args.path is not None and not git_mode
         try:
-            scanner.scan_tree(report, root)
-            if args.history or args.commit_messages:
+            if build_output:
+                scanner.scan_tree(report, root)
+            else:
+                git_safe.run(root, "rev-parse", "--git-dir")
+                scanner.scan_worktree(report, root)
+            if git_mode:
+                if args.tip:
+                    tips = [git_safe.check_tip(root, tip) for tip in args.tip]
+                    names = [git_safe.resolve_ref(root, ref).ref for ref in args.ref]
+                elif args.ref:
+                    resolved = [git_safe.resolve_ref(root, ref) for ref in args.ref]
+                    tips, names = [r.tip for r in resolved], [r.ref for r in resolved]
+                else:
+                    refs = git_safe.all_refs(root)
+                    tips, names = sorted({tip for _, tip in refs}), [name for name, _ in refs]
                 scanner.scan_git(
-                    report, root, args.ref, history=args.history, messages=args.commit_messages
+                    report, root, tips, names, history=args.history, messages=args.commit_messages
                 )
         except LimitError as exc:
             report.error("scan", f"{exc}; the scan was stopped")
@@ -465,7 +529,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"private-terms: FAILED ({len(report.findings)} locations, {len(report.errors)} errors)"
         )
         return 1
-    scope = ["working tree"]
+    scope = ["folder" if build_output else "working tree"]
     if args.history:
         scope.append("history")
     if args.commit_messages:

@@ -43,6 +43,7 @@ jobs:
   # must never be made a required check; the real check must not be required on PRs either.
   private-terms-not-run:
     name: private terms - not_run on pull requests
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -62,7 +63,9 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: "3.12"
-      - name: Scan every file version, commit and tag reachable from HEAD with the pinned gitleaks
+      - name: Name the checked-out commit as a branch (the scan accepts only branches and tags)
+        run: git branch ci-scan HEAD
+      - name: Scan every file version, commit and tag reachable from it (gitleaks, pinned)
         env:
-          REFS: HEAD
+          REFS: refs/heads/ci-scan
         run: uv run --no-project python scripts/prepush.py --gitleaks-only

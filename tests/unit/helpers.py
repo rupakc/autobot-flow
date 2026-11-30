@@ -7,8 +7,9 @@ import subprocess
 import tarfile
 import zipfile
 from collections.abc import Callable
+from pathlib import Path
 
-from conftest import FAKE_TERM
+from support import FAKE_TERM
 
 Git = Callable[..., str]
 
@@ -57,3 +58,21 @@ def expect(condition: bool, label: str) -> None:
     """Assert without letting pytest print the compared values (they could be real terms)."""
     if not condition:
         raise AssertionError(f"check failed: {label}")
+
+
+def get_gitleaks(tools_dir: Path | None = None) -> Path:
+    """The pinned, checksum-verified gitleaks. Never skips: a missing binary fails the test."""
+    import platform
+
+    import pytest
+    from support import ROOT, load_script
+
+    fetch = load_script("fetch_gitleaks")
+    try:
+        return Path(
+            fetch.ensure_gitleaks(
+                tools_dir or ROOT / ".tools", platform.system(), platform.machine()
+            )
+        )
+    except fetch.FetchError as exc:
+        pytest.fail(f"the pinned gitleaks is required and could not be obtained: {exc}")

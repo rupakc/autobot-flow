@@ -15,8 +15,8 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
-from conftest import FAKE_TERM, RunScript
 from helpers import Git, assert_error, assert_found, commit, expect, make_tar, make_zip
+from support import FAKE_TERM, RunScript
 
 # --- scan_text and term loading -------------------------------------------------
 
@@ -309,16 +309,13 @@ def test_finds_term_in_binary_files_but_not_in_encoded_text(
     assert "enc.txt" not in result.stdout  # base64 is a documented limit
 
 
-def test_skips_git_and_environment_folders_but_not_look_alikes(
-    run_script: RunScript, work: Path
-) -> None:
-    for skipped in (".git", ".venv", ".venv311", ".tools", ".superpowers"):
-        (work / skipped).mkdir()
+def test_build_output_mode_skips_only_git_and_pycache(run_script: RunScript, work: Path) -> None:
+    for skipped in (".git", "pkg/__pycache__"):
+        (work / skipped).mkdir(parents=True)
         (work / skipped / "f.txt").write_text(FAKE_TERM, encoding="utf-8")
     assert run_script("--path", str(work)).returncode == 0
-    (work / "src").mkdir()
-    (work / "src" / ".venv").mkdir()
-    (work / "src" / ".venv" / "f.txt").write_text(FAKE_TERM, encoding="utf-8")
+    (work / ".venv").mkdir()
+    (work / ".venv" / "f.txt").write_text(FAKE_TERM, encoding="utf-8")
     assert_found(run_script("--path", str(work)))
 
 
@@ -346,7 +343,7 @@ def test_history_finds_deleted_file(run_script: RunScript, repo: Path, git: Git)
     assert run_script("--path", str(repo)).returncode == 0  # working tree is clean
     result = run_script("--path", str(repo), "--history")
     assert_found(result)
-    assert "gone.txt" in result.stdout
+    assert "history blob" in result.stdout
 
 
 def test_history_finds_renamed_away_path_name(run_script: RunScript, repo: Path, git: Git) -> None:
@@ -357,12 +354,16 @@ def test_history_finds_renamed_away_path_name(run_script: RunScript, repo: Path,
     assert_found(run_script("--path", str(repo), "--history"))
 
 
-def test_history_finds_term_in_archive_blob(run_script: RunScript, repo: Path, git: Git) -> None:
+def test_archive_blob_in_history_is_an_error_not_searched(
+    run_script: RunScript, repo: Path, git: Git
+) -> None:
     (repo / "a.whl").write_bytes(make_zip({"x.py": FAKE_TERM.encode()}))
     commit(git, "add")
     git("rm", "-q", "a.whl")
     commit(git, "remove")
-    assert_found(run_script("--path", str(repo), "--history"))
+    result = run_script("--path", str(repo), "--history")
+    assert_error(result, "not a text file")
+    assert FAKE_TERM not in result.stdout.lower()
 
 
 def test_commit_message_and_author_fields(run_script: RunScript, repo: Path, git: Git) -> None:

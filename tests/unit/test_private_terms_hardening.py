@@ -10,8 +10,8 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
-from conftest import FAKE_TERM, RunScript
 from helpers import Git, assert_error, assert_found, commit, expect, make_zip
+from support import FAKE_TERM, RunScript
 
 SLASH = "acme/widgets"
 
@@ -214,13 +214,13 @@ def test_bad_zip_in_a_large_history_does_not_hang(
         timeout=60,
         check=False,
     )
-    assert_error(result, "unreadable archive")
+    assert_error(result, "not a text file")
 
 
 def run_script_args() -> list[str]:
     import sys
 
-    from conftest import SCRIPTS
+    from support import SCRIPTS
 
     return [sys.executable, str(SCRIPTS / "check_private_terms.py")]
 
@@ -314,15 +314,16 @@ def test_history_blob_budget(
 ) -> None:
     (repo / "a.txt").write_text("x" * 5000, encoding="utf-8")
     commit(git, "big")
+    tip = git("rev-parse", "HEAD")
     monkeypatch.setattr(pt, "MAX_TOTAL", 1000)
     scanner = pt.Scanner([FAKE_TERM])
     report = pt.Report()
     with pytest.raises(pt.LimitError):
-        scanner.scan_git(report, repo, ["main"], history=True, messages=False)
+        scanner.scan_git(report, repo, [tip], [], history=True, messages=False)
     monkeypatch.setattr(pt, "MAX_TOTAL", 1 << 30)
     monkeypatch.setattr(pt, "MAX_OBJECT", 100)
     report = pt.Report()
-    scanner.scan_git(report, repo, ["main"], history=True, messages=False)
+    scanner.scan_git(report, repo, [tip], [], history=True, messages=False)
     expect(any("too large" in e for e in report.errors), "oversized blob reported")
 
 

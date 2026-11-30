@@ -21,6 +21,8 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: "3.12"
+      - name: Name the checked-out commit as a branch (the scan accepts only branches and tags)
+        run: git branch ci-scan HEAD
       - name: Scan the working tree, full history and commit metadata
         env:
           AUTOBOT_FLOW_PRIVATE_TERMS: ${{ secrets.AUTOBOT_FLOW_PRIVATE_TERMS }}
@@ -29,4 +31,4 @@ jobs:
             echo "::error::AUTOBOT_FLOW_PRIVATE_TERMS is not set; the private-term check cannot run"
             exit 1
           fi
-          uv run --no-project python scripts/check_private_terms.py --require-terms --history --commit-messages --ref HEAD
+          uv run --no-project python scripts/check_private_terms.py --require-terms --history --commit-messages --ref refs/heads/ci-scan

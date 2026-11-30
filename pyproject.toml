@@ -50,6 +50,7 @@ packages = ["src/autobot_flow"]
 testpaths = ["tests"]
 addopts = "--import-mode=importlib"
 pythonpath = ["tests/unit"]
+markers = ["gitleaks: needs the real pinned gitleaks (run by make prepush before it scans)"]
 
 [tool.coverage.run]
 branch = true

@@ -34,10 +34,11 @@ is in `docs/superpowers/plans/`. The project is pre-release.
 
 - `make check`: format check, lint, strict types, import rules, tests with at least 95% branch
   coverage, private-term scan.
-- `make prepush [REFS="main v0.1.0"]` (runs `scripts/prepush.py`): clean tree required;
-  full-history private-term scan (`--require-terms --history --commit-messages`) and a gitleaks
-  scan of every file version, commit and tag reachable from each ref. It fails if the term list,
-  gitleaks, git or a ref is missing. Never put a ref into a shell command line.
+- `make prepush [REFS="main refs/tags/v0.1.0"]` (runs `scripts/prepush.py`): runs the real
+  gitleaks tests first; needs a clean tree and complete local history; scans the resolved IDs of
+  the listed branches/tags for private terms and, twice, for secrets (see CONTRIBUTING.md).
+  Every file must be UTF-8 text. Never put a ref into a shell command line. Push exactly the
+  printed IDs: `git push origin <object-id>:<full-destination-ref>`.
 
 ## Workflow: Elephant-Goldfish cycle
 
