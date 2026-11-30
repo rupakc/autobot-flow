@@ -447,3 +447,29 @@ def test_combined_evasions_merge_replace_odd_branch_binary_and_hostile_git_dir(
     code, out = prepush(repo, f"main {odd}", "--gitleaks-only")
     expect(code == 1 and token not in out, "found, and the token is not printed")
     expect(not (repo / "PWNED").exists(), "branch name was only data")
+
+
+@posix_only
+def test_relative_repository_path_and_tool_errors_are_told_apart(
+    prepush: Callable[..., tuple[int, str]],
+    repo: Path,
+    git: Git,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _commit_token(repo, git, "a.txt", "fine\n")
+    monkeypatch.chdir(repo)
+    code, out = prepush(Path("."), "main", "--gitleaks-only")
+    expect(code == 0, "a relative --repo works")
+    (repo / ".gitleaks.toml").write_text("this is not toml [", encoding="utf-8")
+    commit(git, "broken config")
+    code, out = prepush(Path("."), "main", "--gitleaks-only")
+    expect(code == 1 and "cannot be read" in out, "broken config fails cleanly")
+    git("rm", "-q", "-f", ".gitleaks.toml")
+    commit(git, "no config")
+    code, out = prepush(
+        Path("."),
+        "main",
+        "--gitleaks-only",
+        binary=_fake_gitleaks(repo.parent, "import sys; sys.exit(1)"),
+    )
+    expect(code == 1 and "found secrets" not in out, "a tool error is not reported as a finding")

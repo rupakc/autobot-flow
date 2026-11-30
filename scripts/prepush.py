@@ -58,7 +58,10 @@ def check_config(repo: Path) -> Path:
     config = repo / ".gitleaks.toml"
     if not config.is_file():
         config = ROOT / ".gitleaks.toml"
-    settings = tomllib.loads(config.read_text(encoding="utf-8"))
+    try:
+        settings = tomllib.loads(config.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise PrepushError("the gitleaks config cannot be read") from exc
     for key in settings:
         if key not in ("title", "extend"):
             raise PrepushError(f"unexpected setting in .gitleaks.toml (allowlist?): {key}")
@@ -90,7 +93,8 @@ def scan_secrets(repo: Path, tips: Sequence[str], gitleaks: Path, config: Path) 
             raise PrepushError("nothing to scan")
         command = [
             str(gitleaks), "dir", "--redact", "--no-banner", "--ignore-gitleaks-allow",
-            "--config", str(config), "--gitleaks-ignore-path", tmp, "--exit-code", "1", tmp,
+            "--config", str(config.resolve()), "--gitleaks-ignore-path", tmp,
+            "--exit-code", "2", tmp,
         ]  # fmt: skip
         try:
             done = subprocess.run(
@@ -106,7 +110,7 @@ def scan_secrets(repo: Path, tips: Sequence[str], gitleaks: Path, config: Path) 
             raise PrepushError(f"gitleaks could not run ({type(exc).__name__})") from exc
     output = _ANSI.sub("", done.stdout + done.stderr)
     print(output.rstrip())
-    if done.returncode == 1:
+    if done.returncode == 2:  # --exit-code 2: leaks; any other failure (1) is a tool error
         raise PrepushError("gitleaks found secrets (matches are redacted)")
     scanned = _SCANNED.search(output)
     if done.returncode != 0 or not scanned or int(scanned.group(1)) == 0:
