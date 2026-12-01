@@ -1354,8 +1354,11 @@ def _split_pair() -> str:
     """Two generic keys in one encoded block inside the overlap of two chunks, on one long line.
 
     gitleaks drops a generic finding when a specific finding on the same line contains its secret.
-    Each chunk holds only one of the two full tokens, so each chunk reports only the OTHER key."""
-    first, second = fake_token(), fake_token()
+    Each chunk holds only one of the two full tokens, so each chunk reports only the OTHER key.
+    The keys are the same every time: gitleaks' generic rule misses about 1% of random keys."""
+    rng = random.Random(7)
+    letters = string.ascii_letters + string.digits
+    first, second = ("ghp_" + "".join(rng.choices(letters, k=36)) for _ in range(2))
     block = _encode(f'api_key = "{first[6:]}"\napi_key = "{second[6:]}"\n', "base64")
     head = f" {first} " + ". " * 20_000
     return f"{head[:40_000]} {block} " + ". " * 8_000 + f" {second} \n"
