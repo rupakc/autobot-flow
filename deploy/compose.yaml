@@ -1,0 +1,28 @@
+# Example Compose file for autobot-flow. Example only.
+# Status: checked for syntax and policy by scripts/check_deploy_files.py. See docs/wiki/Deployment.md
+# for what was run against a real container runtime.
+#
+# Set the tokens in your shell (never in this file) before `docker compose up`:
+#   export AUTOBOT_FLOW_SERVICE_TOKEN=...   # at least 20 characters
+#   export AUTOBOT_FLOW_OPERATOR_TOKEN=...  # optional, different, at least 20 characters
+# Put your workflow (autobot.yaml, autobot.plan.json, tools) in ./workflow, or build a derived image.
+services:
+  autobot-flow:
+    build: ..
+    image: autobot-flow:REPLACE_ME
+    read_only: true
+    restart: unless-stopped
+    stop_grace_period: 40s
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      AUTOBOT_FLOW_SERVICE_TOKEN:
+      AUTOBOT_FLOW_OPERATOR_TOKEN:
+    volumes:
+      - autobot-data:/data
+      - ./workflow:/workflow:ro
+    tmpfs:
+      - /tmp
+
+volumes:
+  autobot-data: {}

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import signal
 import socket
@@ -19,6 +20,7 @@ from service_support import final, wait_until
 from autobot_flow.app import cli, workflow
 from autobot_flow.app.workflow import Workflow
 from autobot_flow.service import main as service_main
+from autobot_flow.service.dispatcher import Dispatcher
 from autobot_flow.service.lock import StateLock
 
 
@@ -300,3 +302,37 @@ def test_tokens_never_printed(
     assert cli.main(["serve", "-c", str(project), "--check"]) == 2
     out = capsys.readouterr()
     assert TOKEN not in out.out + out.err + caplog.text
+
+
+def test_logging_is_configured_only_when_nothing_else_did(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[dict[str, Any]] = []
+    monkeypatch.setattr(logging, "basicConfig", lambda **kw: seen.append(kw))
+    monkeypatch.setattr(logging.getLogger(), "handlers", [])
+    service_main._configure_logging()
+    assert seen and seen[0]["level"] == logging.INFO
+    monkeypatch.setattr(logging.getLogger(), "handlers", [logging.NullHandler()])
+    service_main._configure_logging()
+    assert len(seen) == 1
+
+
+def test_stopping_before_start_without_a_ready_callback(project: Path) -> None:
+    stop = threading.Event()
+    stop.set()
+    flow = Workflow.from_file(project)
+    args = args_for(project, "--port", "0")
+    assert service_main.serve_command(args, flow, {"AUTOBOT_FLOW_SERVICE_TOKEN": TOKEN}, stop) == 0
+
+
+def test_a_drain_that_runs_out_of_time_is_logged(
+    project: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(Dispatcher, "stop", lambda self, seconds: False)
+    caplog.set_level("WARNING", logger="autobot_flow.service")
+    stop = threading.Event()
+    stop.set()
+    args = args_for(project, "--port", "0")
+    flow = Workflow.from_file(project)
+    assert service_main.serve_command(args, flow, {"AUTOBOT_FLOW_SERVICE_TOKEN": TOKEN}, stop) == 0
+    assert "resume on the next start" in caplog.text

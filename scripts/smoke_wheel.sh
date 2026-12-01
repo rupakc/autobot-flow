@@ -13,5 +13,6 @@ env/bin/autobot-flow init demo --model claude-code:default
 cd demo
 ../env/bin/autobot-flow simulate
 ../env/bin/autobot-flow show > /dev/null
+../env/bin/autobot-flow serve --check
 test ! -e brief.md
 echo "smoke test passed"

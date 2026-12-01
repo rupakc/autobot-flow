@@ -175,3 +175,9 @@ def test_ipv6_loopback_binds(tmp_path: Path) -> None:
     except OSError:
         pytest.skip("this machine has no IPv6 loopback")
     server.server_close()
+
+
+def test_head_is_not_allowed_and_sends_no_body(served: Any) -> None:
+    base, _, _ = served
+    reply = raw(base, b"HEAD /healthz HTTP/1.0\r\n\r\n")
+    assert reply.startswith(b"HTTP/1.0 405") and reply.endswith(b"\r\n\r\n")

@@ -156,10 +156,8 @@ def serve_command(
     _configure_logging()
     stopping = stop or threading.Event()
     if stop is None:
-        for name in ("SIGINT", "SIGTERM"):
-            number = getattr(signal, name, None)
-            if number is not None:
-                signal.signal(number, stop_handler(stopping))
+        for number in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(number, stop_handler(stopping))
     dispatcher = Dispatcher(workflow, workers=settings.workers, max_claims=settings.max_claims)
     api = Api(workflow, dispatcher, tokens, max_body=settings.max_body)
     try:

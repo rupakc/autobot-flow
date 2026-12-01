@@ -83,6 +83,7 @@ def test_import_contracts_cover_the_decided_rules() -> None:
         "kernel imports only spec",
         "authority imports only spec",
         "testing never imports actions",
+        "service is only imported by the command line",
     }
     assert all(c["type"] == "forbidden" for c in contracts.values())
     assert not any(c.get("allow_indirect_imports") for c in contracts.values())

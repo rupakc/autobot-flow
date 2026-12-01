@@ -356,3 +356,13 @@ def test_route_table_is_what_the_guide_documents() -> None:
             ("GET", "/v1/simulation"),
         ]
     )
+
+
+def test_tools_that_will_run_cause_no_warning(tmp_path: Path) -> None:
+    @tool
+    def send(text: str) -> None: ...
+
+    api, *_ = api_for(
+        tmp_path, send, rules=[{"action": "send", "effect": "allow", "approval": "never"}]
+    )
+    assert submit(api).body["warnings"] == []
