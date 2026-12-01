@@ -151,6 +151,16 @@ async def simulate(
     for agent in plan.agents:
         if len(agent.tools) > _MAX_TOOLS:
             warnings.append(f"{agent.name}: only the first {_MAX_TOOLS} tools were simulated")
+    used = {
+        tools[name].origin.removeprefix("mcp:")
+        for agent in plan.agents
+        for name in agent.tools
+        if name in tools and tools[name].origin.startswith("mcp:")
+    }
+    warnings.extend(
+        f"mcp.{server}: simulated from the pinned list; no server was started"
+        for server in sorted(used)
+    )
     return SimulationReport(
         result.status,
         [event.step for event in events if event.kind == "done"],
