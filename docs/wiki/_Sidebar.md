@@ -5,6 +5,7 @@
 - [Configuration](Configuration)
 - [Tools](Tools)
 - [MCP tools](MCP)
+- [Document search](Retrieval)
 - [Autonomy and rules](Autonomy-and-Rules)
 - [Simulation](Simulation)
 - [Runs and recovery](Runs-and-Recovery)

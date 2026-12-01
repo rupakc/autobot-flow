@@ -2,7 +2,7 @@
 
 **Describe a workflow in plain text. A team of AI agents plans it and runs it, and you decide what they can do on their own.**
 
-This wiki covers version 0.3.0, an early release. Config files and the Python API may change before 1.0. To try the interactive demos, visit the [project site](https://rupakc.github.io/autobot-flow/).
+This wiki covers version 0.4.0, an early release. Config files and the Python API may change before 1.0. To try the interactive demos, visit the [project site](https://rupakc.github.io/autobot-flow/).
 
 ## Start here
 
@@ -12,6 +12,7 @@ This wiki covers version 0.3.0, an early release. Config files and the Python AP
 | Write my own workflow | [Configuration](Configuration) and [Tools](Tools) |
 | Control what agents can do | [Autonomy and rules](Autonomy-and-Rules) |
 | Understand how it works | [Architecture](Architecture) and [Algorithms](Algorithms) |
+| Let agents search documents | [Document search](Retrieval) |
 | Handle approvals, crashes and unknown results | [Runs and recovery](Runs-and-Recovery) |
 | Add it to a project | [Python API](Python-API), [Command line](Command-Line) and [Extending](Extending) |
 | See how it compares | [Comparison](Comparison) |
@@ -32,6 +33,8 @@ Models suggest what to do. Ordinary code checks it, decides whether it's allowed
 
 **Also available:** MCP tools, as an optional extra (`pip install "autobot-flow[mcp]"`). See [MCP tools](MCP).
 
-**Not available yet:** document search (RAG), adapters for other agent frameworks, a sandbox, cloud deployment and automatic improvement from evals. See the [roadmap](Roadmap).
+**Also available:** document search. Agents can search files in the workflow folder with a built-in `retrieve` tool (word matching by default, optional embedding backends). See [Document search](Retrieval).
+
+**Not available yet:** adapters for other agent frameworks, a sandbox, cloud deployment and automatic improvement from evals. See the [roadmap](Roadmap).
 
 **Tested with real services:** only Claude Code. The other model connections have been tested with fake servers or commands. See [Models](Models).

@@ -11,15 +11,15 @@ Progress is saved, so a run can pause for your approval and continue later.
 [Wiki](https://github.com/rupakc/autobot-flow/wiki) |
 [Comparison](https://github.com/rupakc/autobot-flow/wiki/Comparison)
 
-> This is an early release (0.3.0). Config files and the Python API may change before 1.0.
+> This is an early release (0.4.0). Config files and the Python API may change before 1.0.
 
 ## Install
 
 You need Python 3.11 or newer. Install the wheel from the
-[v0.3.0 release](https://github.com/rupakc/autobot-flow/releases/tag/v0.3.0):
+[v0.4.0 release](https://github.com/rupakc/autobot-flow/releases/tag/v0.4.0):
 
 ```
-pip install https://github.com/rupakc/autobot-flow/releases/download/v0.3.0/autobot_flow-0.3.0-py3-none-any.whl
+pip install https://github.com/rupakc/autobot-flow/releases/download/v0.4.0/autobot_flow-0.4.0-py3-none-any.whl
 ```
 
 It isn't on PyPI yet.
@@ -174,9 +174,23 @@ approvals, records and simulation. See the [MCP wiki page](https://github.com/ru
 Tested with a fake connection and with a local stdio test server built with the official SDK, on
 2026-12-01 and `mcp` 2.3.0. Not tested with any third-party server.
 
+## Document search
+
+Agents can search Markdown, text, reStructuredText and HTML files in your workflow folder and cite
+the passages they find, through one built-in `retrieve` tool. It follows the same rules, records and
+simulation as every other tool. The default search is word matching (BM25, written in pure Python)
+and needs no new dependency or network. It is not semantic search. Optional `dense` and `hybrid`
+retrievers can use a local model (`pip install "autobot-flow[retrieval-local]"`) or a remote
+embedding endpoint that you turn on with `allow_remote: true`. Nothing leaves your machine unless
+you configure a remote backend, but passages that agents read go to the model provider. Retrieval
+doesn't guarantee a correct answer. See the
+[Document search wiki page](https://github.com/rupakc/autobot-flow/wiki/Retrieval). Tested with
+made-up documents, scripted models and stand-ins for the remote and local embedders, not with a real
+embedding server or the real `fastembed` library.
+
 ## What's next
 
-Retrieval (RAG), adapters for agent frameworks, a sandbox for generated tools, cloud deployment,
+Adapters for agent frameworks, a sandbox for generated tools, cloud deployment,
 and evals that help improve workflows. See the [first release plan](docs/mvp/v0.1.0.md) and the
 [full design](docs/superpowers/specs/2026-11-30-autobot-flow-design.md).
 

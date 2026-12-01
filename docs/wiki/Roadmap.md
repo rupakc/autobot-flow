@@ -8,10 +8,10 @@ We release small updates often. These plans may change, and there are no fixed d
 - **0.2.0:** Perplexity and OpenCode connections, tested with a fake server and a fake command.
 - **0.2.1:** a fix for reviewer models set only in Python, plus the website and wiki.
 - **0.3.0:** MCP tools (optional extra `autobot-flow[mcp]`). Tested with a fake connection and a local test server, not with any third-party server. See [MCP tools](MCP).
+- **0.4.0:** document search (retrieval). A built-in `retrieve` tool searches files in the workflow folder; the default is BM25 word matching with no new dependency, with optional embedding backends (`autobot-flow[retrieval-local]` for a local model). Tested with made-up documents and stand-in embedders, not a real embedding server. See [Document search](Retrieval).
 
 ## Later
 
-- Document search (RAG)
 - Adapters for other agent frameworks
 - A sandbox for generated tools
 - Cloud deployment

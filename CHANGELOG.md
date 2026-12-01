@@ -5,6 +5,12 @@ before 1.0.
 
 ## Unreleased
 
+## 0.4.0 - 2026-12-01
+
+- **Added:** document search. A `knowledge` config section and a built-in `retrieve` tool let agents search Markdown, text, reStructuredText and HTML files in the workflow folder and cite passages. The default retriever is BM25 word matching with no new dependency (it is not semantic search). Optional `dense` and `hybrid` retrievers use a built-in hashing embedder (not semantic), an opt-in remote OpenAI-compatible endpoint (`allow_remote: true`), or a local model from the new optional extra `autobot-flow[retrieval-local]`. Indexes are built per run, recorded in the run store before anything is written, and checked by SHA-256. `Workflow.indexes(run_id)` lists them.
+- **Added:** tools can receive a run context and provide their own simulation fake.
+- **Note:** tested with made-up documents, scripted models, and stand-ins for the remote and local embedders, not with a real embedding server or the real `fastembed` library.
+
 ## 0.3.0 - 2026-12-01
 
 - **Added:** MCP tools (optional extra `autobot-flow[mcp]`). List MCP servers in the config, pin
