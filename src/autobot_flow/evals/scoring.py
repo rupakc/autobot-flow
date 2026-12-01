@@ -34,6 +34,7 @@ __all__ = [
     "ToolCall",
     "Verdict",
     "case_score",
+    "describe_check",
     "fraction_text",
     "grade_case",
     "grade_check",
@@ -358,3 +359,23 @@ def split_from_json(data: JsonValue) -> SplitScore:
         )
     except KeyError as exc:
         raise ValueError("a saved split score is malformed") from exc
+
+
+def describe_check(check: Check) -> str:
+    """A short, readable name for a check, for reports and the proposer's failure list."""
+    match check:
+        case ContainsCheck() | NotContainsCheck():
+            return f"{check.type} {check.text!r}"
+        case EqualsCheck():
+            return "equals"
+        case FieldEqualsCheck():
+            return f"field_equals {check.field}"
+        case SchemaCheck():
+            return "matches_schema"
+        case ToolCalledCheck() | ToolNotCalledCheck():
+            return f"{check.type} {check.tool}"
+        case MaxToolCallsCheck():
+            return f"max_tool_calls {check.max}"
+        case _:
+            assert isinstance(check, ReviewCheck)
+            return f"review {check.criterion!r}"

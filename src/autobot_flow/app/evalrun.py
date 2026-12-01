@@ -217,14 +217,20 @@ async def score_split(
     env: EvalEnv,
     trials: int,
     seed: int,
+    before_run: Callable[[], None] = lambda: None,
+    after_run: Callable[[Usage], None] = lambda usage: None,
 ) -> tuple[SplitScore, list[CaseOutcome], Usage]:
-    """Run every case of one split, ``trials`` times each, and record each trial as it goes."""
+    """Run every case of one split, ``trials`` times each, and record each trial as it goes.
+
+    ``before_run`` is called before each run starts (it may raise to stop the scoring) and
+    ``after_run`` gets each finished run's usage."""
     cases = {case.id: case for case in suite.cases if case.split == split}
     outcomes: list[CaseOutcome] = []
     spent = Usage()
     for case_id in case_order(seed, step, list(cases)):
         case = cases[case_id]
         for trial in range(trials):
+            before_run()
             result, observation = await run_case(
                 workflow,
                 plan,
@@ -243,7 +249,9 @@ async def score_split(
             )
             store.finish_case_run(session, step, case_id, trial, outcome_to_json(outcome))
             outcomes.append(outcome)
-            spent = spent + _usage(result)
+            used = _usage(result)
+            after_run(used)
+            spent = spent + used
     return split_score(list(cases.values()), outcomes), outcomes, spent
 
 

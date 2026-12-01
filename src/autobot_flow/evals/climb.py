@@ -25,6 +25,7 @@ __all__ = [
     "Prompt",
     "Spent",
     "Standing",
+    "budget_reached",
     "build_prompt",
     "case_order",
     "decide",
@@ -131,6 +132,13 @@ class Spent:
         )
 
 
+def budget_reached(settings: ClimbSettings, spent: Spent) -> bool:
+    """True once the author's model-call or USD cap has been reached."""
+    return (
+        settings.max_model_calls is not None and spent.model_calls >= settings.max_model_calls
+    ) or (settings.max_usd is not None and spent.usd >= settings.max_usd)
+
+
 def stop_reason(
     settings: ClimbSettings,
     *,
@@ -143,9 +151,7 @@ def stop_reason(
     """Why to stop before the next iteration, or None. ``iteration`` counts finished ones."""
     if iteration >= settings.max_iterations:
         return "iterations"
-    if (settings.max_model_calls is not None and spent.model_calls >= settings.max_model_calls) or (
-        settings.max_usd is not None and spent.usd >= settings.max_usd
-    ):
+    if budget_reached(settings, spent):
         return "budget"
     if since_gain >= settings.patience:
         return "patience"
