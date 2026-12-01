@@ -108,7 +108,10 @@ async def simulate(
         on_event(event)
 
     unlimited = config.model_copy(update={"budget": Budget()})
-    fakes = {name: replace(tool, function=_fake_tool) for name, tool in tools.items()}
+    fakes = {
+        name: replace(tool, function=tool.simulated or _fake_tool, contextual=False)
+        for name, tool in tools.items()
+    }
     approvals: list[str] = []
     blocked: list[str] = []
     warnings: list[str] = []

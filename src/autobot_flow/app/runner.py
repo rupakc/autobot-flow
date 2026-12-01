@@ -10,6 +10,7 @@ from decimal import Decimal
 
 from pydantic import JsonValue, ValidationError
 
+from autobot_flow.actions.context import ToolContext
 from autobot_flow.actions.tools import ArgumentError, Tool, ToolError
 from autobot_flow.adapters.base import Message, Model, ModelError
 from autobot_flow.authority.policy import Policy
@@ -337,7 +338,8 @@ class _StepHost:
             raise AgentError("another process is already running this step")
         self.runner.on_event(Event("tool", self.step, name))
         try:
-            value = await tool.call(parsed)
+            context = ToolContext(self.run, self.step, self.store.workspace(self.run), self.store)
+            value = await tool.call(parsed, context)
             result = json.dumps(value, ensure_ascii=False)
         except ToolError as exc:
             result = f"Error: {exc}"

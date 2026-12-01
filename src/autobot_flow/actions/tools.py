@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import hashlib
 import importlib.util
 import inspect
@@ -15,6 +16,7 @@ from typing import Any, TypeVar, cast, get_type_hints, overload
 from pydantic import BaseModel, ConfigDict, JsonValue, create_model
 from pydantic_core import to_jsonable_python
 
+from autobot_flow.actions.context import ToolContext
 from autobot_flow.spec.flow import Effect, Risk
 from autobot_flow.spec.schemas import argument_problems
 from autobot_flow.spec.values import FlowError, Problem
@@ -65,6 +67,8 @@ class Tool:
     function: Callable[..., Any]
     json_schema: dict[str, JsonValue] | None = None
     origin: str = "python"
+    contextual: bool = False
+    simulated: Callable[..., Any] | None = None
 
     @property
     def schema(self) -> dict[str, JsonValue]:
@@ -79,15 +83,23 @@ class Tool:
         model = self.arguments.model_validate(arguments)
         return cast("dict[str, JsonValue]", model.model_dump(mode="json"))
 
-    async def call(self, arguments: dict[str, JsonValue]) -> JsonValue:
+    async def call(
+        self, arguments: dict[str, JsonValue], context: ToolContext | None = None
+    ) -> JsonValue:
+        """Run the tool. A contextual tool receives ``context`` as its first argument."""
         if self.json_schema is not None:
             return cast("JsonValue", to_jsonable_python(await self.function(**arguments)))
         model = self.arguments.model_validate(arguments)
         values = {name: getattr(model, name) for name in self.arguments.model_fields}
+        function: Callable[..., Any] = self.function
+        if self.contextual:
+            if context is None:
+                raise RuntimeError(f"tool {self.name!r} needs a run context")
+            function = functools.partial(self.function, context)
         if inspect.iscoroutinefunction(self.function):
-            result = await self.function(**values)
+            result = await function(**values)
         else:
-            result = await asyncio.to_thread(self.function, **values)
+            result = await asyncio.to_thread(function, **values)
         return cast("JsonValue", to_jsonable_python(result))
 
 
