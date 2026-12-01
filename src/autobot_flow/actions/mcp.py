@@ -21,6 +21,7 @@ from autobot_flow.adapters.mcp_base import (
     Connector,
     McpCallError,
     McpConnection,
+    McpOutcomeUnknown,
     McpToolError,
     RawResult,
     RawTool,
@@ -307,6 +308,10 @@ class _Session:
             self._queue.get_nowait().future.cancel()
 
     async def _submit(self, request: _Request) -> Any:
+        if self._owner is None or self._owner.done():
+            # The owner task is gone, so nothing would ever resolve the future. Fail fast with an
+            # unclear outcome instead of hanging. (Normal flow reconnects before reaching here.)
+            raise McpCallError("the connection was closed before the request could be served")
         self._queue.put_nowait(request)
         try:
             return await request.future
@@ -367,30 +372,39 @@ class McpHub:
         config = self._servers.get(server)
         if config is None:
             raise ToolError(f"there is no MCP server named '{server}'")
-        session = await self._session(server, config)
-        scrub = session.scrub
-        async with session.lock:
-            try:
-                tools = await session.ensure_listed()
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                await self._drop(server, session)
-                raise ToolError(
-                    f"MCP server '{server}' could not be listed: {scrub(_describe(exc))}"
-                ) from None
-            self._check_drift(server, tool, session, tools)
-            try:
-                result = await session.invoke(tool, arguments, config.timeout)
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                await self._drop(server, session)
-                raise McpCallError(scrub(f"{server}.{tool}: {_describe(exc)}")) from None
-            if result.is_error:
-                text = _strip_control(result.text)[:_ERROR_TEXT_LIMIT]
-                raise McpToolError(scrub(f"{server}.{tool} reported an error: {text}"))
-        return _shape(result, scrub)
+        while True:
+            session = await self._session(server, config)
+            scrub = session.scrub
+            async with session.lock:
+                # A concurrent caller may have dropped this session (a failed call closes and
+                # removes it) between resolving it and taking its lock. Its owner task is then
+                # gone, so reconnect on a fresh session rather than hang on a dead queue.
+                if self._sessions.get(server) is not session:
+                    continue
+                try:
+                    tools = await session.ensure_listed()
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    await self._drop(server, session)
+                    raise ToolError(
+                        f"MCP server '{server}' could not be listed: {_describe(exc, scrub)}"
+                    ) from None
+                self._check_drift(server, tool, session, tools)
+                try:
+                    result = await session.invoke(tool, arguments, config.timeout)
+                except asyncio.CancelledError:
+                    raise
+                except McpOutcomeUnknown:
+                    await self._drop(server, session)
+                    raise  # already an unclear result with a scrubbed message
+                except Exception as exc:
+                    await self._drop(server, session)
+                    raise McpCallError(f"{server}.{tool}: {_describe(exc, scrub)}") from None
+                if result.is_error:
+                    text = _strip_control(scrub(result.text))[:_ERROR_TEXT_LIMIT]
+                    raise McpToolError(f"{server}.{tool} reported an error: {text}")
+            return _shape(result, scrub)
 
     async def close(self) -> None:
         sessions = list(self._sessions.values())
@@ -415,7 +429,7 @@ class McpHub:
             except Exception as exc:
                 await session.aclose()
                 raise ToolError(
-                    f"MCP server '{server}' is unavailable: {scrub(_describe(exc))}"
+                    f"MCP server '{server}' is unavailable: {_describe(exc, scrub)}"
                 ) from None
             self._sessions[server] = session
             return session
@@ -472,9 +486,10 @@ class McpHub:
         await session.aclose()
 
 
-def _describe(exc: BaseException) -> str:
-    """A short, control-character-free ``Type: message`` for an exception (message optional)."""
-    message = _clean(str(exc))
+def _describe(exc: BaseException, scrub: _Scrub) -> str:
+    """A short ``Type: message`` for an exception. Scrub before truncating so no secret fragment
+    can survive a cut; the type name carries no user data."""
+    message = _clean(scrub(str(exc)))
     return f"{type(exc).__name__}: {message}" if message else type(exc).__name__
 
 

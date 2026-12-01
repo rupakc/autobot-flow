@@ -99,6 +99,37 @@ def test_session_is_dropped_after_a_failed_call_and_next_call_reconnects(
     assert (connector.opened, len(first.calls), len(second.calls)) == (2, 1, 1)
 
 
+def test_a_concurrent_caller_does_not_hang_when_the_first_call_drops_the_session(
+    loop, hub_for, FakeConnection, FakeConnector, RAW
+):
+    # Two callers race to the same server. One gets the connection whose call fails (session
+    # dropped); the other must not hang on the dead session -- it reconnects and succeeds. A
+    # short wait_for turns any regression (the deadlock) into a failing test rather than a hang.
+    first = FakeConnection([RAW], [RuntimeError("crash")])
+    second = FakeConnection([RAW], [RawResult(False, "ok")])
+    connector = FakeConnector(first, second)
+    hub = hub_for(connector=connector)
+
+    async def scenario():
+        results = await asyncio.wait_for(
+            asyncio.gather(
+                hub.call("s", "make", {}),
+                hub.call("s", "make", {}),
+                return_exceptions=True,
+            ),
+            timeout=2.0,
+        )
+        errors = [r for r in results if isinstance(r, BaseException)]
+        oks = [r for r in results if not isinstance(r, BaseException)]
+        assert len(errors) == 1 and isinstance(errors[0], McpCallError)
+        assert not isinstance(errors[0], ToolError)  # an unclear outcome, never a clean failure
+        assert oks == [{"text": "ok"}]  # the other caller ran on a fresh, reconnected session
+
+    run(loop, scenario())
+    assert connector.opened == 2  # the dropped session was replaced, not reused
+    assert first.calls == [("make", {})] and second.calls == [("make", {})]
+
+
 def test_failure_to_start_is_a_tool_error_and_sends_nothing(loop, hub_for, FakeConnector):
     connector = FakeConnector(fail_with=McpConnectError("no such command"))
     hub = hub_for(connector=connector)
