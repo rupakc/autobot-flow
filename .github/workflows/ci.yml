@@ -38,6 +38,22 @@ jobs:
       # No term list here: this reports not_run. The private-terms job does the real check.
       - run: uv run python scripts/check_private_terms.py
 
+  # Real optional libraries (LangChain, OpenAI Agents SDK), offline: the tests block sockets. The
+  # base check job above installs no extras and is unchanged.
+  frameworks:
+    name: real framework libraries (offline)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.12"
+      - run: uv sync --locked --extra langchain --extra openai-agents
+      - run: make check-frameworks
+
   # Pull requests never receive the term list, so the real scan cannot run here. It runs only on
   # pushes to main (private-terms.yml). This job exists to say so out loud. It is NOT a pass and
   # must never be made a required check; the real check must not be required on PRs either.
