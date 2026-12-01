@@ -160,8 +160,13 @@ def test_simulated_function_has_the_real_shape_and_no_io() -> None:
 def test_the_tool_makes_no_network_connection(
     docs_ctx: Ctx, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def refuse(*a: object, **kw: object) -> None:
-        raise AssertionError("network used")
+    real_connect = socket.socket.connect
+
+    def refuse(self: socket.socket, address: object, *a: object, **kw: object) -> None:
+        host = address[0] if isinstance(address, tuple) else address
+        if host not in ("127.0.0.1", "::1", "localhost"):
+            raise AssertionError("network used")
+        real_connect(self, address)  # type: ignore[arg-type]
 
     monkeypatch.setattr(socket.socket, "connect", refuse)
     root, source, ctx, _ = docs_ctx

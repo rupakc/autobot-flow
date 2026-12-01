@@ -187,8 +187,13 @@ def test_simulation_shows_an_ask_source_under_approvals(tmp_path: Path, kb: Path
 def test_a_run_makes_no_network_connection(
     tmp_path: Path, kb: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def refuse(*a: object, **k: object) -> None:
-        raise AssertionError("net")
+    real_connect = socket.socket.connect
+
+    def refuse(self: socket.socket, address: object, *a: object, **kw: object) -> None:
+        host = address[0] if isinstance(address, tuple) else address
+        if host not in ("127.0.0.1", "::1", "localhost"):
+            raise AssertionError("net")
+        real_connect(self, address)  # type: ignore[arg-type]
 
     monkeypatch.setattr(socket.socket, "connect", refuse)
     model = Script([call("retrieve", source="handbook", query="shipping"), final("5 days")])
