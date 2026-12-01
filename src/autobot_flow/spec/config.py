@@ -48,6 +48,7 @@ from yaml.events import (
 )
 
 from autobot_flow.spec.mcp import SERVER_NAME, McpServer
+from autobot_flow.spec.sandbox import SandboxConfig
 from autobot_flow.spec.values import (
     MAX_DEPTH,
     MAX_INT_DIGITS,
@@ -330,6 +331,7 @@ class WorkflowConfig(FrozenModel):
     on_expired: str = "warn"
     scenarios: list[str] = Field(default_factory=list)
     mcp: dict[str, McpServer] = Field(default_factory=dict)
+    sandbox: SandboxConfig = Field(default_factory=SandboxConfig)
 
     @field_validator("version")
     @classmethod
