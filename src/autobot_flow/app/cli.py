@@ -15,21 +15,27 @@ from pydantic_core import to_jsonable_python
 
 from autobot_flow import __version__
 from autobot_flow.actions import mcp as mcp_actions
-from autobot_flow.adapters.base import ModelError
+from autobot_flow.adapters.base import Model, ModelError
 from autobot_flow.adapters.mcp_base import Connector, McpConnection
 from autobot_flow.adapters.registry import available
+from autobot_flow.app.evalrun import EvalOptions, EvalReport
+from autobot_flow.app.hillclimb import ClimbReport, replay
 from autobot_flow.app.runner import Event, RunResult
 from autobot_flow.app.starter import write_starter
 from autobot_flow.app.workflow import Workflow
+from autobot_flow.evals.scoring import SplitScore, fraction_text
 from autobot_flow.spec.config import load_config
+from autobot_flow.spec.evals import EvalSuite, load_evals
 from autobot_flow.spec.flow import FlowPlan
 from autobot_flow.spec.mcp import McpServer, McpServerPin, transport_digest
-from autobot_flow.spec.values import FlowError
+from autobot_flow.spec.values import FlowError, Problem
+from autobot_flow.store.evals import EvalStore
 from autobot_flow.store.runs import Item
 
 __all__ = ["main"]
 
 OK, FAILED, USAGE, WAITING = 0, 1, 2, 3
+EVALS_FILE = "autobot.evals.yaml"
 
 
 def _say(text: str = "") -> None:
@@ -159,6 +165,26 @@ def _parser() -> argparse.ArgumentParser:
         command.add_argument("item_id")
         if name == "answer":
             command.add_argument("text")
+    for name, text in (
+        ("eval", "Score the saved plan against the cases in autobot.evals.yaml"),
+        ("improve", "Hill-climb the tunable plan fields (a local search); writes a proposal only"),
+    ):
+        command = add(name, text)
+        command.add_argument("--evals", metavar="FILE", help="the eval file (default: beside -c)")
+        if name == "eval":
+            command.add_argument(
+                "--simulate", action="store_true", help="fake models and tools; checks plumbing"
+            )
+        else:
+            command.add_argument(
+                "--simulate", action="store_true", help="refused: a constant fake gives no signal"
+            )
+            command.add_argument("--resume", metavar="SESSION", help="continue a saved session")
+            command.add_argument(
+                "--replay", metavar="SESSION", help="recompute saved decisions (no model calls)"
+            )
+    adopt = add("adopt", "Replace the saved plan with a session's best plan")
+    adopt.add_argument("session")
     add("doctor", "Show which models are ready to use", config=False)
     mcp = commands.add_parser("mcp", help="Pin and list MCP tool servers")
     mcp_commands = mcp.add_subparsers(dest="mcp_command", required=True)
@@ -331,6 +357,184 @@ def _mcp_ready() -> tuple[bool, str]:
     return sdk_status()
 
 
+def _suite(args: argparse.Namespace) -> EvalSuite:
+    path = Path(args.evals) if args.evals else Path(args.config).resolve().parent / EVALS_FILE
+    if not path.is_file():
+        raise FlowError(
+            (Problem("E_EVAL_FILE", path.name, f"create {EVALS_FILE} (see the Evals wiki page)"),)
+        )
+    return load_evals(path)
+
+
+def _split_json(split: SplitScore) -> dict[str, Any]:
+    return {
+        "score": fraction_text(split.score),
+        "fraction": None if split.score is None else str(split.score),
+        "cases": split.cases,
+        "counts": dict(split.counts),
+        "run_failed": split.run_failed,
+        "valid": split.valid,
+    }
+
+
+def _split_lines(name: str, split: SplitScore) -> str:
+    counts = ", ".join(f"{k} {v}" for k, v in split.counts.items())
+    failed = f", run_failed {split.run_failed}" if split.run_failed else ""
+    invalid = "  INVALID" if not split.valid else ""
+    return f"  {name}: {fraction_text(split.score)} ({counts}{failed}){invalid}"
+
+
+def _eval(args: argparse.Namespace, models: Mapping[str, Model] | None = None) -> int:
+    try:
+        suite = _suite(args)
+        workflow = Workflow.from_file(args.config, on_event=_event, models=models)
+        if not args.simulate:
+            runs = len(suite.cases) * (suite.climb.trials if suite.climb else 1)
+            _say(f"Live eval: {runs} case run(s); each uses real models and tools you configured.")
+        report = workflow.evaluate(suite, options=EvalOptions(simulate=args.simulate))
+    except FlowError as exc:
+        _say(f"Error: {exc}")
+        return FAILED
+    return _show_eval(report, args.json)
+
+
+def _show_eval(report: EvalReport, as_json: bool) -> int:
+    invalid = any(not split.valid or split.score is None for split in report.splits.values())
+    waiting = any(outcome.status == "waiting" for outcome in report.outcomes)
+    if as_json:
+        _json(
+            {
+                "session": report.session,
+                "simulated": report.simulated,
+                "splits": {name: _split_json(s) for name, s in report.splits.items()},
+                "usage": {
+                    "model_calls": report.usage.model_calls,
+                    "tokens": report.usage.tokens,
+                    "usd": str(report.usage.usd),
+                },
+                "note": report.note,
+            }
+        )
+    else:
+        print("Scores (exact fractions):")
+        for name, split in report.splits.items():
+            print(_split_lines(name, split))
+        if waiting:
+            print("Some cases ended waiting for an approval; the harness never answers them.")
+        if report.note:
+            print(report.note)
+    if invalid:
+        return FAILED
+    return WAITING if waiting else OK
+
+
+def _diff(base: FlowPlan, best: FlowPlan) -> list[str]:
+    lines: list[str] = []
+    for old, new in zip(base.agents, best.agents, strict=True):
+        for field in ("instructions", "model"):
+            if getattr(old, field) != getattr(new, field):
+                lines.append(f"agent {old.name} {field}:")
+                lines.append(f"  - {getattr(old, field)!r}")
+                lines.append(f"  + {getattr(new, field)!r}")
+    for old_step, new_step in zip(base.steps, best.steps, strict=True):
+        if old_step.task != new_step.task:
+            lines.append(f"step {old_step.id} task:")
+            lines.append(f"  - {old_step.task!r}")
+            lines.append(f"  + {new_step.task!r}")
+    return lines
+
+
+def _improve_header(suite: EvalSuite) -> None:
+    climb = suite.climb
+    if climb is None:
+        raise FlowError((Problem("E_EVAL_CLIMB", "climb", "the eval file has no climb section"),))
+    per = {s: sum(c.split == s for c in suite.cases) * climb.trials for s in ("dev", "validation")}
+    scored = per["dev"] + (0 if climb.dev_only else per["validation"])
+    holdout = 2 * sum(c.split == "holdout" for c in suite.cases) * climb.trials
+    worst = scored * (1 + climb.max_iterations) + holdout
+    caps = f"at most {climb.max_iterations} iteration(s)"
+    if climb.max_model_calls is not None:
+        caps += f", {climb.max_model_calls} model call(s)"
+    if climb.max_usd is not None:
+        caps += f", ${climb.max_usd}"
+    _say(f"Hill climb: {caps}; worst case about {worst} case run(s). Nothing is adopted for you.")
+
+
+def _show_climb(report: ClimbReport, base: FlowPlan) -> None:
+    for row in report.steps[1:]:
+        print(f"step {row.idx}: {row.tunable} -> {row.state} ({row.code})")
+    accepted = sum(row.state == "accepted" for row in report.steps)
+    rejected = sum(
+        row.state in ("rejected", "interrupted", "proposer_failed") for row in report.steps
+    )
+    print(f"\nStopped: {report.stop_reason}. Accepted {accepted}, not accepted {rejected}.")
+    for label, standing in (("baseline", report.baseline), ("best", report.best)):
+        print(f"{label}:")
+        print(_split_lines("dev", standing.dev))
+        if standing.validation is not None:
+            print(_split_lines("validation", standing.validation))
+    if report.holdout:
+        print("holdout (reported only, never used to decide):")
+        for name, split in report.holdout.items():
+            print(_split_lines(name, split))
+    spent = report.spent
+    print(f"Spent: {spent.model_calls} model call(s), {spent.tokens} token(s), ${spent.usd}")
+    changes = _diff(base, report.best_plan)
+    print("\n" + ("\n".join(changes) if changes else "No change to the plan."))
+    print("\n" + report.note)
+
+
+def _improve(
+    args: argparse.Namespace,
+    proposer: Model | None = None,
+    models: Mapping[str, Model] | None = None,
+) -> int:
+    if args.simulate:
+        _say(
+            "improve --simulate is refused: the generic fake model returns a constant, so there is "
+            "no signal to climb. From Python you can pass your own fake models."
+        )
+        return USAGE
+    try:
+        suite = _suite(args)
+        workflow = Workflow.from_file(args.config, on_event=_event, models=models)
+        if args.replay:
+            store = EvalStore(workflow.root / ".autobot-flow" / "evals.db")
+            found = replay(store, args.replay, suite)
+            for step, recorded, again in found:
+                mark = "ok" if recorded == again else "MISMATCH"
+                print(f"step {step}: recorded {recorded}, recomputed {again}  {mark}")
+            return FAILED if any(r != a for _, r, a in found) else OK
+        plan = workflow.load_plan()
+        _improve_header(suite)
+        report = workflow.improve(suite, plan=plan, proposer=proposer, resume=args.resume)
+    except FlowError as exc:
+        _say(f"Error: {exc}")
+        return FAILED
+    _show_climb(report, plan)
+    if report.best_plan != plan:
+        target = workflow.root / "autobot.plan.improved.json"
+        target.write_text(report.best_plan.model_dump_json(indent=2) + "\n", encoding="utf-8")
+        print(f"Wrote {target.name}. To use it: autobot-flow adopt {report.session}")
+    if args.json:
+        _json({"session": report.session, "stop_reason": report.stop_reason})
+    return OK if report.status == "finished" else FAILED
+
+
+def _adopt(args: argparse.Namespace) -> int:
+    workflow = Workflow.from_file(args.config, on_event=_event)
+    try:
+        path = workflow.adopt(args.session)
+    except FlowError as exc:
+        _say(f"Error: {exc}")
+        return FAILED
+    if args.json:
+        _json({"plan": str(path)})
+    else:
+        print(f"Replaced {path.name}. The old plan is in autobot.plan.previous.json")
+    return OK
+
+
 def _run_command(args: argparse.Namespace) -> int:
     if args.command == "doctor":
         providers = available()
@@ -354,6 +558,12 @@ def _run_command(args: argparse.Namespace) -> int:
             print("Created " + ", ".join(path.relative_to(folder).as_posix() for path in paths))
             _say("Next: autobot-flow simulate, then autobot-flow run")
         return OK
+    if args.command == "eval":
+        return _eval(args)
+    if args.command == "improve":
+        return _improve(args)
+    if args.command == "adopt":
+        return _adopt(args)
     workflow = Workflow.from_file(args.config, on_event=_event)
     if args.command == "plan":
         return _plan_command(workflow, args)
