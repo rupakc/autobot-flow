@@ -128,5 +128,5 @@ def write_starter(folder: Path, model: str) -> list[Path]:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
     plan = _plan(plan_source(load_config(folder / "autobot.yaml")))
-    paths[-1].write_text(plan.model_dump_json(indent=2) + "\n", encoding="utf-8")
+    paths[-1].write_text(plan.model_dump_json(indent=2) + "\n", encoding="utf-8", newline="\n")
     return paths

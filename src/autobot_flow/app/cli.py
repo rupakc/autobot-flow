@@ -556,7 +556,9 @@ def _improve(
     _show_climb(report, plan)
     if report.best_plan != plan:
         target = workflow.root / "autobot.plan.improved.json"
-        target.write_text(report.best_plan.model_dump_json(indent=2) + "\n", encoding="utf-8")
+        target.write_text(
+            report.best_plan.model_dump_json(indent=2) + "\n", encoding="utf-8", newline="\n"
+        )
         print(f"Wrote {target.name}. To use it: autobot-flow adopt {report.session}")
     if args.json:
         _json({"session": report.session, "stop_reason": report.stop_reason})

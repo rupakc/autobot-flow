@@ -184,7 +184,9 @@ class Workflow:
 
     def save_plan(self, plan: FlowPlan) -> Path:
         self.check(plan)
-        self.plan_path.write_text(plan.model_dump_json(indent=2) + "\n", encoding="utf-8")
+        self.plan_path.write_text(
+            plan.model_dump_json(indent=2) + "\n", encoding="utf-8", newline="\n"
+        )
         return self.plan_path
 
     def load_plan(self) -> FlowPlan:
@@ -432,7 +434,9 @@ class Workflow:
         self.check(best)
         previous = self.root / "autobot.plan.previous.json"
         previous.write_bytes(self.plan_path.read_bytes())
-        self.plan_path.write_text(best.model_dump_json(indent=2) + "\n", encoding="utf-8")
+        self.plan_path.write_text(
+            best.model_dump_json(indent=2) + "\n", encoding="utf-8", newline="\n"
+        )
         return self.plan_path
 
     def plan(self, answers: Mapping[str, str] | None = None) -> PlanDraft:
