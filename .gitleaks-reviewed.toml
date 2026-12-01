@@ -47,3 +47,9 @@ blob = "e181373f2fb73d9c3ee01533645cfaf312b28574"
 rule = "generic-api-key"
 count = 2
 reason = "A made-up test value that checks errors do not reveal input; it is not a real key."
+
+[[finding]]
+blob = "ffcfcc1dba11249c5b2dc67ed4f3fda8d3d1d7b1"
+rule = "generic-api-key"
+count = 1
+reason = "A made-up test value that checks errors do not reveal input; it is not a real key."
