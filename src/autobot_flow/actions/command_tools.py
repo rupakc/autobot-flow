@@ -65,9 +65,10 @@ def code_tool(
 ) -> Callable[[F], F]:
     """Run model-written code. It is always a high-risk change and always untrusted.
 
-    The code is written to ``main.py`` in a fresh working directory and run with this Python in
-    isolated mode. On the standard-library backend that needs ``accept_weak_isolation: true`` in
-    the profile; a container backend is the safer choice.
+    The code is written to ``main.py`` in a fresh working directory and run with this Python and
+    its ``-I`` flag. On the standard-library backend that needs ``accept_weak_isolation: true`` in
+    the profile; that backend is a resource and accident guard, not a security boundary, so a
+    container backend is the safer choice.
     """
     template = CommandTemplate(
         argv=(sys.executable, "-I", "main.py"),
