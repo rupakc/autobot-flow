@@ -15,7 +15,7 @@ from pydantic import JsonValue
 
 from autobot_flow.adapters.base import Message
 
-__all__ = ["CallRecord", "Item", "RunRecord", "RunStore", "StepRecord"]
+__all__ = ["CallRecord", "IndexRecord", "Item", "RunRecord", "RunStore", "StepRecord"]
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
@@ -31,6 +31,10 @@ CREATE TABLE IF NOT EXISTS calls (
 CREATE TABLE IF NOT EXISTS items (
   id TEXT PRIMARY KEY, run TEXT, step TEXT, idx INTEGER, kind TEXT, prompt TEXT,
   details TEXT, answer TEXT, UNIQUE (run, step, idx, kind));
+CREATE TABLE IF NOT EXISTS indexes (
+  run TEXT, source TEXT, status TEXT NOT NULL, retriever TEXT NOT NULL,
+  remote INTEGER NOT NULL DEFAULT 0, sha256 TEXT, file TEXT, files INTEGER, chunks INTEGER,
+  bytes INTEGER, PRIMARY KEY (run, source));
 """
 _CHOICES = {"approval": ("approve", "deny"), "uncertain": ("done", "retry")}
 
@@ -73,6 +77,22 @@ class Item:
     prompt: str
     details: JsonValue
     answer: str | None
+
+
+@dataclass(frozen=True)
+class IndexRecord:
+    """A knowledge index for one source of one run. ``building`` rows have no digest yet."""
+
+    run: str
+    source: str
+    status: str
+    retriever: str
+    remote: bool
+    sha256: str | None
+    file: str | None
+    files: int | None
+    chunks: int | None
+    bytes: int | None
 
 
 def _dump(value: object) -> str:
@@ -298,3 +318,57 @@ class RunStore:
                 raise ValueError("this was already answered")
             row = db.execute("SELECT * FROM items WHERE id = ?", (item,)).fetchone()
         return self._item(row)
+
+    def workspace(self, run: str) -> Path:
+        """The folder for a run's own files. It's derived, not created."""
+        return self.path.parent / "runs" / run
+
+    def start_index(self, run: str, source: str, retriever: str, remote: bool) -> None:
+        """Record that an index is about to be built. Do this before writing or sending anything."""
+        with self._db() as db:
+            db.execute(
+                "INSERT OR REPLACE INTO indexes (run, source, status, retriever, remote) "
+                "VALUES (?, ?, 'building', ?, ?)",
+                (run, source, retriever, int(remote)),
+            )
+
+    def finish_index(
+        self, run: str, source: str, *, sha256: str, file: str, files: int, chunks: int, bytes: int
+    ) -> None:
+        with self._db() as db:
+            changed = db.execute(
+                "UPDATE indexes SET status = 'ready', sha256 = ?, file = ?, files = ?, "
+                "chunks = ?, bytes = ? WHERE run = ? AND source = ? AND status = 'building'",
+                (sha256, file, files, chunks, bytes, run, source),
+            ).rowcount
+        if not changed:
+            raise KeyError(f"no index is being built for {source!r}")
+
+    def index(self, run: str, source: str) -> IndexRecord | None:
+        with self._db() as db:
+            row = db.execute(
+                "SELECT * FROM indexes WHERE run = ? AND source = ?", (run, source)
+            ).fetchone()
+        return None if row is None else self._index(row)
+
+    def indexes(self, run: str) -> list[IndexRecord]:
+        with self._db() as db:
+            rows = db.execute(
+                "SELECT * FROM indexes WHERE run = ? ORDER BY source", (run,)
+            ).fetchall()
+        return [self._index(row) for row in rows]
+
+    @staticmethod
+    def _index(row: Any) -> IndexRecord:
+        return IndexRecord(
+            row["run"],
+            row["source"],
+            row["status"],
+            row["retriever"],
+            bool(row["remote"]),
+            row["sha256"],
+            row["file"],
+            row["files"],
+            row["chunks"],
+            row["bytes"],
+        )
