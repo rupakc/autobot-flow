@@ -16,12 +16,12 @@ const lines = [
   "plan made from your goal, a full rehearsal without calling models or tools, rules that ask you " +
   "by default, and no automatic repeats when a change's result is unknown. That doesn't prove " +
   "there isn't one. Some of these tools already have one or more of these features.", "",
-  "| Question | autobot-flow 0.4.0 |", "|---|---|",
+  "| Question | autobot-flow 0.5.0 |", "|---|---|",
   ...Object.entries(questions).map(([key, question]) => `| ${question} | ${autobot[key]} |`), "",
   "## When another tool may be a better choice", "",
   "autobot-flow is new, and only Claude Code has been tested with the real service. It has MCP " +
   "tools, tested only with a fake connection and a local test server, not with any third-party " +
-  "server. It has document search, tested only with made-up documents and stand-in embedders. It doesn't have a sandbox or cloud deployment yet. If you need those today, or " +
+  "server. It has document search, tested only with made-up documents and stand-in embedders. It has a sandbox for command and code tools, which is a resource and accident guard, not a security boundary. It doesn't have cloud deployment yet. If you need that today, or " +
   "workflows that run across several servers, another tool may suit you better.", "",
 ];
 for (const tool of tools) {

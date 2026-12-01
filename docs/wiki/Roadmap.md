@@ -9,11 +9,11 @@ We release small updates often. These plans may change, and there are no fixed d
 - **0.2.1:** a fix for reviewer models set only in Python, plus the website and wiki.
 - **0.3.0:** MCP tools (optional extra `autobot-flow[mcp]`). Tested with a fake connection and a local test server, not with any third-party server. See [MCP tools](MCP).
 - **0.4.0:** document search (retrieval). A built-in `retrieve` tool searches files in the workflow folder; the default is BM25 word matching with no new dependency, with optional embedding backends (`autobot-flow[retrieval-local]` for a local model). Tested with made-up documents and stand-in embedders, not a real embedding server. See [Document search](Retrieval).
+- **0.5.0:** a sandbox for command and code tools. They run as child processes under limits (time, CPU, file size, open files, output, and memory on Linux), with a throwaway working directory, a scrubbed environment and confined path arguments. It is a resource and accident guard, not a security boundary. Optional Docker/Podman backend. See [Sandbox](Sandbox).
 
 ## Later
 
 - Adapters for other agent frameworks
-- A sandbox for generated tools
 - Cloud deployment
 - Evals that help improve workflows
 - Publishing on PyPI

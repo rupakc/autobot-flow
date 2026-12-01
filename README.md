@@ -11,15 +11,15 @@ Progress is saved, so a run can pause for your approval and continue later.
 [Wiki](https://github.com/rupakc/autobot-flow/wiki) |
 [Comparison](https://github.com/rupakc/autobot-flow/wiki/Comparison)
 
-> This is an early release (0.4.0). Config files and the Python API may change before 1.0.
+> This is an early release (0.5.0). Config files and the Python API may change before 1.0.
 
 ## Install
 
 You need Python 3.11 or newer. Install the wheel from the
-[v0.4.0 release](https://github.com/rupakc/autobot-flow/releases/tag/v0.4.0):
+[v0.5.0 release](https://github.com/rupakc/autobot-flow/releases/tag/v0.5.0):
 
 ```
-pip install https://github.com/rupakc/autobot-flow/releases/download/v0.4.0/autobot_flow-0.4.0-py3-none-any.whl
+pip install https://github.com/rupakc/autobot-flow/releases/download/v0.5.0/autobot_flow-0.5.0-py3-none-any.whl
 ```
 
 It isn't on PyPI yet.
@@ -156,7 +156,9 @@ so you can mix models in one workflow.
 
 ## Good to know
 
-- Your tools are ordinary Python code. They run with your permissions, not in a sandbox. Planning
+- Your `@tool` functions are ordinary Python code. They run with your permissions, not in a sandbox
+  (command and code tools can run under limits, see below; that is a resource and accident guard, not
+  a security boundary). Planning
   and simulation import your tool files, but simulation doesn't call the tool functions.
 - Simulation checks the plan's structure, rules and order. It can't tell you whether a model will do
   good work, or whether your tools work.
@@ -188,9 +190,18 @@ doesn't guarantee a correct answer. See the
 made-up documents, scripted models and stand-ins for the remote and local embedders, not with a real
 embedding server or the real `fastembed` library.
 
+## Sandbox
+
+Command tools and code tools (`command_tool`, `code_tool`) run as child processes under time, CPU,
+file-size, open-file and output limits (and memory on Linux), with a throwaway working directory, a
+scrubbed environment and confined path arguments. Limits the system can't enforce are reported as
+not enforced (`autobot-flow sandbox` shows them). The default is a resource and accident guard, not a
+security boundary. An optional Docker/Podman backend reduces risk but doesn't guarantee isolation.
+See the [Sandbox wiki page](https://github.com/rupakc/autobot-flow/wiki/Sandbox).
+
 ## What's next
 
-Adapters for agent frameworks, a sandbox for generated tools, cloud deployment,
+Adapters for agent frameworks, cloud deployment,
 and evals that help improve workflows. See the [first release plan](docs/mvp/v0.1.0.md) and the
 [full design](docs/superpowers/specs/2026-11-30-autobot-flow-design.md).
 

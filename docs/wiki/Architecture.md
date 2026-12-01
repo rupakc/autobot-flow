@@ -53,4 +53,4 @@ flowchart LR
 | SQLite | Nothing else to set up | Made for one computer, not several servers |
 | Ask when a result is unknown | No automatic repeats | Someone may need to check |
 
-The [full design](https://github.com/rupakc/autobot-flow/blob/main/docs/superpowers/specs/2026-11-30-autobot-flow-design.md) also covers **features that aren't built yet**. This wiki only covers what's in 0.4.0, except for the [roadmap](Roadmap).
+The [full design](https://github.com/rupakc/autobot-flow/blob/main/docs/superpowers/specs/2026-11-30-autobot-flow-design.md) also covers **features that aren't built yet**. This wiki only covers what's in 0.5.0, except for the [roadmap](Roadmap).

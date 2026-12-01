@@ -2,7 +2,7 @@
 
 ## Before you start
 
-- **There's no sandbox.** Tools run as normal Python code with your permissions. Rules only control calls that go through autobot-flow.
+- **Plain Python tools are not sandboxed.** `@tool` functions run as normal Python code with your permissions. Rules only control calls that go through autobot-flow. Command and code tools can run in the [sandbox](Sandbox) under limits, but that is a resource and accident guard, not a security boundary.
 - **Opening a workflow runs code.** Top-level code in its tool files runs, even for `plan`, `simulate` and `status`. Only open workflows you trust.
 - **Your data goes to model providers.** Models get the information they need for their task. This can include inputs, earlier outputs and tool results. The reviewer sees all step outputs, and up to 10,000 characters of each tool result.
 - **Saved runs aren't encrypted.** Protect `.autobot-flow/runs.db`. Don't put passwords or API keys in inputs or tool results.
@@ -32,7 +32,7 @@ To report a security problem, follow the [security policy](https://github.com/ru
 
 ## Be careful
 
-- Only list MCP servers you trust. `autobot-flow mcp pin` and every run start your configured commands with your permissions, with no sandbox.
+- Only list MCP servers you trust. `autobot-flow mcp pin` and every run start your configured commands with your permissions, outside the sandbox.
 - Read the tool descriptions that `mcp pin` prints before agents use them. A description can mislead an agent.
 - Everything you put in `facts` is your word. A tool declared `read` and `low` is trusted as such; autobot-flow can't check it.
 - Narrow `expose` to the tools you need, and write `deny` and `ask` rules for the rest.

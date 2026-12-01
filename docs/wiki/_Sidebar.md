@@ -6,6 +6,7 @@
 - [Tools](Tools)
 - [MCP tools](MCP)
 - [Document search](Retrieval)
+- [Sandbox](Sandbox)
 - [Autonomy and rules](Autonomy-and-Rules)
 - [Simulation](Simulation)
 - [Runs and recovery](Runs-and-Recovery)

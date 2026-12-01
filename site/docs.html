@@ -37,12 +37,12 @@
 </aside>
 <main id="main">
 <h1>Developer docs</h1>
-<p>These docs cover autobot-flow 0.4.0. Config files and the Python API may change before 1.0. The <a href="https://github.com/rupakc/autobot-flow/wiki">wiki</a> explains the design, algorithms and code in more detail.</p>
+<p>These docs cover autobot-flow 0.5.0. Config files and the Python API may change before 1.0. The <a href="https://github.com/rupakc/autobot-flow/wiki">wiki</a> explains the design, algorithms and code in more detail.</p>
 
 <section id="quickstart">
 <h2>Quickstart</h2>
 <p>You need Python 3.11 or newer.</p>
-<pre><code>pip install https://github.com/rupakc/autobot-flow/releases/download/v0.4.0/autobot_flow-0.4.0-py3-none-any.whl
+<pre><code>pip install https://github.com/rupakc/autobot-flow/releases/download/v0.5.0/autobot_flow-0.5.0-py3-none-any.whl
 mkdir demo
 cd demo
 autobot-flow doctor
@@ -215,13 +215,13 @@ workflow = Workflow.from_file("autobot.yaml", models={"default": MyModel()})</co
 <section id="limits">
 <h2>Limits</h2>
 <ul>
-<li>Your tools run as normal Python code with your permissions, not in a sandbox. Every command that opens a workflow also runs the top-level code in your tool files, including <code>plan</code> and <code>simulate</code>. Keep changes inside tool functions.</li>
+<li>Your Python tools run as normal Python code with your permissions, not in a sandbox. Command and code tools can run under limits, but that is a resource and accident guard, not a security boundary. Every command that opens a workflow also runs the top-level code in your tool files, including <code>plan</code> and <code>simulate</code>. Keep changes inside tool functions.</li>
 <li>A rehearsal can't tell you whether the models will do good work or your tools will work.</li>
 <li>Each agent can take up to 20 turns per step.</li>
 <li>Agents see up to 50,000 characters of each tool result. The AI reviewer sees up to 10,000.</li>
 <li>Inputs, conversations and tool results are sent to the models that need them. They're also saved unencrypted on your computer.</li>
 <li>Calls already in progress can go slightly over a usage limit.</li>
-<li>Adapters for other agent frameworks, sandboxing, cloud deployment and automatic improvement from evals aren't available yet.</li>
+<li>Adapters for other agent frameworks, cloud deployment and automatic improvement from evals aren't available yet.</li>
 </ul>
 </section>
 </main>

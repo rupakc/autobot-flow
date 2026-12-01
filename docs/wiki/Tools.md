@@ -49,4 +49,4 @@ Tools from MCP servers can be used too, as `mcp.<server>.<tool>`. See [MCP tools
 
 ## Security
 
-Tools are normal Python code and run with your permissions, not in a sandbox. Every command that opens a workflow also runs the top-level code in its tool files, including `plan`, `simulate` and `status`. Keep changes inside tool functions, and only use files you trust.
+`@tool` functions are normal Python code and run with your permissions, not in a sandbox. Command and code tools can run as child processes under limits; see [Sandbox](Sandbox). Stopping a run kills a sandboxed process group. The sandbox is a resource and accident guard, not a security boundary. Every command that opens a workflow also runs the top-level code in its tool files, including `plan`, `simulate` and `status`. Keep changes inside tool functions, and only use files you trust.

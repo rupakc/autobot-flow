@@ -5,6 +5,10 @@ before 1.0.
 
 ## Unreleased
 
+## 0.5.0 - 2026-12-01
+
+- **Added:** command tools and code tools (`command_tool`, `code_tool`) that run as child processes under limits, with a throwaway working directory, a scrubbed environment, confined path arguments and a kill-on-limit rule; new `autobot-flow sandbox` report command and `sandbox:` config section. The default sandbox is a resource and accident guard, not a security boundary; limits the system can't enforce are reported as not enforced. Optional Docker/Podman backend for stronger separation (it reduces risk and does not guarantee isolation). Plain `@tool` functions are still not sandboxed. No new dependency.
+
 ## 0.4.0 - 2026-12-01
 
 - **Added:** document search. A `knowledge` config section and a built-in `retrieve` tool let agents search Markdown, text, reStructuredText and HTML files in the workflow folder and cite passages. The default retriever is BM25 word matching with no new dependency (it is not semantic search). Optional `dense` and `hybrid` retrievers use a built-in hashing embedder (not semantic), an opt-in remote OpenAI-compatible endpoint (`allow_remote: true`), or a local model from the new optional extra `autobot-flow[retrieval-local]`. Indexes are built per run, recorded in the run store before anything is written, and checked by SHA-256. `Workflow.indexes(run_id)` lists them.

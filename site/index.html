@@ -218,16 +218,16 @@
   <h2 id="today-title">What's ready today</h2>
   <div class="split">
     <div>
-      <h3>Available in 0.4.0</h3>
-      <p>Planning, rehearsal, parallel runs, pause and resume, autonomy rules, usage limits and AI review. You can use it from the command line or Python, with your own Python functions as tools. MCP tools are an optional extra, tested only with a fake connection and a local test server, not with any third-party server. Document search is built in: agents can search files in your workflow folder, with word matching by default and optional embedding backends. It is tested with made-up documents and stand-in embedders, not a real embedding server.</p>
+      <h3>Available in 0.5.0</h3>
+      <p>Planning, rehearsal, parallel runs, pause and resume, autonomy rules, usage limits and AI review. You can use it from the command line or Python, with your own Python functions as tools. MCP tools are an optional extra, tested only with a fake connection and a local test server, not with any third-party server. Document search is built in: agents can search files in your workflow folder, with word matching by default and optional embedding backends. It is tested with made-up documents and stand-in embedders, not a real embedding server. Command and code tools can run in a sandbox with limits; it is a resource and accident guard, not a security boundary.</p>
     </div>
     <div>
       <h3>Not available yet</h3>
-      <p>Adapters for other agent frameworks, a sandbox, cloud deployment and automatic improvement from evals. These are planned.</p>
+      <p>Adapters for other agent frameworks, cloud deployment and automatic improvement from evals. These are planned.</p>
     </div>
     <div>
       <h3>Tested so far</h3>
-      <p>Only Claude Code has been tested with the real service. The other model connections have been tested with fake servers or commands. Your tools run with your own permissions, not in a sandbox.</p>
+      <p>Only Claude Code has been tested with the real service. The other model connections have been tested with fake servers or commands. Your Python tools run with your own permissions, not in a sandbox. Command and code tools can run under limits, which is a resource and accident guard, not a security boundary.</p>
     </div>
   </div>
 </section>
@@ -238,7 +238,7 @@
     <p>You need Python 3.11 or newer. The rehearsal is free and doesn't need a model. To do a real run, set up a supported model first. This example uses Claude Code.</p>
   </div>
   <div class="code-block">
-    <pre><code id="install-code">pip install https://github.com/rupakc/autobot-flow/releases/download/v0.4.0/autobot_flow-0.4.0-py3-none-any.whl
+    <pre><code id="install-code">pip install https://github.com/rupakc/autobot-flow/releases/download/v0.5.0/autobot_flow-0.5.0-py3-none-any.whl
 mkdir demo
 cd demo
 autobot-flow init --model claude-code:sonnet
