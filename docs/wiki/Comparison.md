@@ -6,7 +6,7 @@ We read the official pages linked below on 1 December 2026. We didn't test the o
 
 On the pages we read, we didn't find another tool that combines all four of these: an editable plan made from your goal, a full rehearsal without calling models or tools, rules that ask you by default, and no automatic repeats when a change's result is unknown. That doesn't prove there isn't one. Some of these tools already have one or more of these features.
 
-| Question | autobot-flow 0.6.0 |
+| Question | autobot-flow 0.7.0 |
 |---|---|
 | Can it turn a written goal into a plan you can edit? | Yes. A model writes the plan and code checks it. You can review and edit it in autobot.plan.json before anything runs. |
 | Can you rehearse the whole workflow without calling models or tools? | Yes. It uses fake models and tool functions, but the real rules, step order and saving code. It shows what would ask you or be blocked. |
@@ -15,7 +15,7 @@ On the pages we read, we didn't find another tool that combines all four of thes
 
 ## When another tool may be a better choice
 
-autobot-flow is new, and only Claude Code has been tested with the real service. It has MCP tools, tested only with a fake connection and a local test server, not with any third-party server. It has document search, tested only with made-up documents and stand-in embedders. It has a sandbox for command and code tools, which is a resource and accident guard, not a security boundary. It doesn't have cloud deployment yet. If you need that today, or workflows that run across several servers, another tool may suit you better.
+autobot-flow is new, and only Claude Code has been tested with the real service. It has MCP tools, tested only with a fake connection and a local test server, not with any third-party server. It has document search, tested only with made-up documents and stand-in embedders. It has a sandbox for command and code tools, which is a resource and accident guard, not a security boundary. It can run as a service and in a container (the Kubernetes example is not tested on a live cluster), but it has no cloud-specific templates yet. If you need that today, or workflows that run across several servers, another tool may suit you better.
 
 ## LangGraph and LangChain
 

@@ -39,6 +39,7 @@ flowchart LR
 | [`actions`](https://github.com/rupakc/autobot-flow/tree/main/src/autobot_flow/actions) | Turns Python functions into tools. |
 | [`adapters`](https://github.com/rupakc/autobot-flow/tree/main/src/autobot_flow/adapters) | Connects to APIs and coding agents. |
 | [`store`](https://github.com/rupakc/autobot-flow/tree/main/src/autobot_flow/store) | Saves runs in SQLite. |
+| [`service`](https://github.com/rupakc/autobot-flow/tree/main/src/autobot_flow/service) | Runs the saved plan as an HTTP service with a SQLite-backed queue. Only the command line imports it. |
 | [`app`](https://github.com/rupakc/autobot-flow/tree/main/src/autobot_flow/app) | Includes the runner, simulator, Python API and command-line tool. |
 
 `kernel`, `effects` and `testing` are empty folders for future work. Import rules are checked automatically.
@@ -53,4 +54,4 @@ flowchart LR
 | SQLite | Nothing else to set up | Made for one computer, not several servers |
 | Ask when a result is unknown | No automatic repeats | Someone may need to check |
 
-The [full design](https://github.com/rupakc/autobot-flow/blob/main/docs/superpowers/specs/2026-11-30-autobot-flow-design.md) also covers **features that aren't built yet**. This wiki only covers what's in 0.6.0, except for the [roadmap](Roadmap).
+The [full design](https://github.com/rupakc/autobot-flow/blob/main/docs/superpowers/specs/2026-11-30-autobot-flow-design.md) also covers **features that aren't built yet**. This wiki only covers what's in 0.7.0, except for the [roadmap](Roadmap).

@@ -19,6 +19,8 @@
 - Calls already in progress can go slightly over a limit. Stopping a run may not stop a normal tool that's already running.
 - SQLite is for use on one computer. Running across several servers isn't supported.
 
+- `autobot-flow serve` speaks plain HTTP. TLS is your responsibility: put it behind a reverse proxy or ingress that terminates TLS. The service applies the same rules and records as the command line, and holds anything that needs a person. See [Deployment](Deployment).
+
 ## Safer defaults
 
 1. Give each tool only the access it needs, and use test accounts first.

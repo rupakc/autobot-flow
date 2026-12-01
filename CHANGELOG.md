@@ -5,6 +5,13 @@ before 1.0.
 
 ## Unreleased
 
+## 0.7.0 - 2026-12-01
+
+- **Added:** `autobot-flow serve`: run a saved plan as a long-lived HTTP service (standard library only). Runs are stored in the same SQLite file as a queue and resume after a restart. Actions that need a person are held, never answered by the service; only the operator route or the command line can answer them. Submit and operator token scopes, idempotent submits, a hold forecast (`serve --check`, `--require-no-holds`), crash-loop quarantine, and one service per state directory.
+- **Added:** a multi-stage, non-root Dockerfile, example Compose and Kubernetes files (the Kubernetes example is not tested on a live cluster), and a deployment guide.
+- **Changed:** `run` and `resume` refuse (exit code 2) while a service is running on the same state directory.
+- **Changed:** the run store gains two additive tables, `submissions` and `journal`; existing databases upgrade in place.
+
 ## 0.6.0 - 2026-12-01
 
 - **Added:** evals. Write cases in a separate `autobot.evals.yaml` and score the saved plan with `autobot-flow eval` (deterministic checks, exact fractions, dev/validation/holdout splits, simulation with fake models and tools).

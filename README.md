@@ -4,22 +4,23 @@
 
 You write a goal. autobot-flow works out which agents and steps it needs, lets you try the plan
 without calling a model, and then runs it. Steps that don't depend on each other run in parallel.
-Progress is saved, so a run can pause for your approval and continue later.
+Progress is saved, so a run can pause for your approval and continue later. It can also run as a
+service (`autobot-flow serve`, standard library only) that holds anything needing a person.
 
 **[Try the interactive demos](https://rupakc.github.io/autobot-flow/)** |
 [Developer docs](https://rupakc.github.io/autobot-flow/docs.html) |
 [Wiki](https://github.com/rupakc/autobot-flow/wiki) |
 [Comparison](https://github.com/rupakc/autobot-flow/wiki/Comparison)
 
-> This is an early release (0.6.0). Config files and the Python API may change before 1.0.
+> This is an early release (0.7.0). Config files and the Python API may change before 1.0.
 
 ## Install
 
 You need Python 3.11 or newer. Install the wheel from the
-[v0.6.0 release](https://github.com/rupakc/autobot-flow/releases/tag/v0.6.0):
+[v0.7.0 release](https://github.com/rupakc/autobot-flow/releases/tag/v0.7.0):
 
 ```
-pip install https://github.com/rupakc/autobot-flow/releases/download/v0.6.0/autobot_flow-0.6.0-py3-none-any.whl
+pip install https://github.com/rupakc/autobot-flow/releases/download/v0.7.0/autobot_flow-0.7.0-py3-none-any.whl
 ```
 
 It isn't on PyPI yet.

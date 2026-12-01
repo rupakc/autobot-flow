@@ -52,4 +52,6 @@ After `retry`, the call doesn't need another approval unless your rules block it
 
 **This doesn't guarantee that a change happens exactly once.** It prevents automatic repeats when the result is unknown. A wrong answer can repeat or skip a change. An agent can also make a new, similar call later, which goes through your rules again. If a service supports idempotency keys, use them in your tool too. They help the service spot duplicate requests.
 
+**A service follows the same rules.** `autobot-flow serve` uses the same authority and the same records. If nobody is there to answer, a run that needs a person is held, not answered: no timer, default or header can answer it. Only the operator route or the command line can. After a restart, runs continue from the saved records, and a change that was started but not recorded becomes a held `uncertain` item. See [Deployment](Deployment).
+
 **MCP tools follow the same rule.** If a server returns an error, crashes, times out or sends a bad reply, the result of a change is unclear: it's never repeated automatically, and it waits for your `done` or `retry`. See [MCP tools](MCP).
