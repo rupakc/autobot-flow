@@ -59,7 +59,7 @@ def test_only_schemas_py_imports_jsonschema_or_referencing() -> None:
             elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
                 names = [node.module]
             if any(n.split(".")[0] in ("jsonschema", "referencing") for n in names):
-                importers.add(str(source.relative_to(SRC)))
+                importers.add(source.relative_to(SRC).as_posix())
     assert importers == {"spec/schemas.py"}
 
 

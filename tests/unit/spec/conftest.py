@@ -19,7 +19,7 @@ def write(tmp_path: Path) -> Write:
     def _write(name: str, content: str | bytes) -> Path:
         path = folder / name
         if isinstance(content, str):
-            path.write_text(content, encoding="utf-8")
+            path.write_text(content, encoding="utf-8", newline="")
         else:
             path.write_bytes(content)
         return path

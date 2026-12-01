@@ -384,7 +384,7 @@ class WorkflowConfig(FrozenModel):
 
 
 def _read_prose(path: Path) -> str:
-    text = _read_text(path, "E_CONFIG").strip()
+    text = _read_text(path, "E_CONFIG").replace("\r\n", "\n").strip()
     if not text:
         raise _fail("E_CONFIG", "the file is empty")
     return text

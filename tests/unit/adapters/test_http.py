@@ -218,7 +218,7 @@ def test_connection_error_is_retried_then_reported() -> None:
         json_mode=True,
     )  # fmt: skip
     with pytest.raises(ModelError, match=r"could not reach openai|connection") as info:
-        run(model.complete(MSGS, timeout=5))
+        run(model.complete(MSGS, timeout=30))  # Windows takes about 2 s per refused connection
     assert info.value.retryable and FAKE_KEY not in str(info.value)
 
 

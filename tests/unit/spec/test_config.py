@@ -45,6 +45,12 @@ def test_goal_only_defaults(write: Write) -> None:
     assert (c.labels, c.reads, c.rules, c.scenarios) == ({}, [], [], [])
 
 
+def test_windows_line_endings_in_prose_are_converted(write: Write) -> None:
+    assert load_config(write("flow.md", b"Line one.\r\nLine two.\r\n")).goal == (
+        "Line one.\nLine two."
+    )
+
+
 def test_prose_file_is_the_goal(write: Write) -> None:
     assert load_config(write("flow.md", "Sort reports.\n")).goal == "Sort reports."
     assert load_config(write("notes.TXT", "\ufeffLine one.\n\nLine two.\n\n")).goal == (
