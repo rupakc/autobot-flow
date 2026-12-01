@@ -47,6 +47,7 @@ from yaml.events import (
     SequenceEndEvent,
 )
 
+from autobot_flow.spec.knowledge import MAX_SOURCES, KnowledgeSource
 from autobot_flow.spec.mcp import SERVER_NAME, McpServer
 from autobot_flow.spec.values import (
     MAX_DEPTH,
@@ -330,6 +331,7 @@ class WorkflowConfig(FrozenModel):
     on_expired: str = "warn"
     scenarios: list[str] = Field(default_factory=list)
     mcp: dict[str, McpServer] = Field(default_factory=dict)
+    knowledge: list[KnowledgeSource] = Field(default_factory=list)
 
     @field_validator("version")
     @classmethod
@@ -380,6 +382,15 @@ class WorkflowConfig(FrozenModel):
     def _server_names(cls, value: dict[str, McpServer]) -> dict[str, McpServer]:
         if not all(SERVER_NAME.fullmatch(name) for name in value):
             raise flow_value_error("names are lower-case letters, digits, _ and -", "<key>")
+        return value
+
+    @field_validator("knowledge")
+    @classmethod
+    def _sources(cls, value: list[KnowledgeSource]) -> list[KnowledgeSource]:
+        if len(value) > MAX_SOURCES:
+            raise flow_value_error(f"at most {MAX_SOURCES} sources")
+        if len({source.name for source in value}) != len(value):
+            raise flow_value_error("source names must be unique")
         return value
 
     @model_validator(mode="after")

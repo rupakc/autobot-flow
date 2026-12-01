@@ -14,7 +14,17 @@ import autobot_flow
 
 ROOT = Path(__file__).resolve().parents[2]
 PYPROJECT = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-SUBPACKAGES = ["spec", "kernel", "authority", "store", "effects", "actions", "app", "testing"]
+SUBPACKAGES = [
+    "spec",
+    "kernel",
+    "authority",
+    "store",
+    "effects",
+    "actions",
+    "app",
+    "testing",
+    "retrieval",
+]
 
 
 def base_dependency_names() -> set[str]:
@@ -73,6 +83,7 @@ def test_import_contracts_cover_the_decided_rules() -> None:
         "kernel imports only spec",
         "authority imports only spec",
         "testing never imports actions",
+        "retrieval imports only spec",
     }
     assert all(c["type"] == "forbidden" for c in contracts.values())
     assert not any(c.get("allow_indirect_imports") for c in contracts.values())

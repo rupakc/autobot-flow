@@ -64,6 +64,8 @@ def plan_source(config: WorkflowConfig, mcp_digest: str = "") -> str:
     if config.mcp:
         data["mcp"] = {name: server.model_dump(mode="json") for name, server in config.mcp.items()}
         data["mcp_pins"] = mcp_digest
+    if config.knowledge:
+        data["knowledge"] = {source.name: source.description for source in config.knowledge}
     return digest(data)
 
 
