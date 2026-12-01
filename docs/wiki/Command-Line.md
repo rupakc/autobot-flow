@@ -15,11 +15,14 @@
 | `autobot-flow mcp pin [--server NAME]` | Start the configured MCP servers, list their tools and save them to the lock file. It never calls a tool. |
 | `autobot-flow mcp list` | Show the pinned MCP tools. It never connects. |
 | `autobot-flow answer ITEM_ID TEXT` | Answer a question, or use `done` or `retry` for an unclear change |
+| `autobot-flow serve [--host HOST] [--port PORT] [--state-dir DIR] [--workers N] [--drain-seconds S] [--allow-fully-autonomous] [--require-no-holds] [--no-auth] [--check] [--probe URL]` | Run the saved plan as a service. See [Deployment](Deployment). |
 
 Put options after the command:
 
 - `--json` prints JSON and doesn't ask questions in the terminal. Progress and error messages go to stderr as text.
 - `-c FILE` uses another config file. It doesn't apply to `init` or `doctor`.
+
+While a service holds the lock on a state directory, `run` and `resume` refuse to work on it (exit code 2); `status`, `approve`, `deny` and `answer` still work. See [Deployment](Deployment).
 
 `autobot-flow --version` shows the version. You can also run `python -m autobot_flow`.
 
