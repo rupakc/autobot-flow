@@ -1,7 +1,7 @@
 name: release
 
-# Pushing a version tag, such as v0.1.0, tests and builds the package, then publishes a GitHub
-# release.
+# Pushing a version tag, such as v0.1.0, tests and builds the package, publishes a GitHub
+# release, then uploads to PyPI with trusted publishing (the `pypi` environment).
 on:
   push:
     tags: ["v*"]
@@ -38,3 +38,26 @@ jobs:
           notes="$(sed -n "/^## ${GITHUB_REF_NAME#v} /,/^## /p" CHANGELOG.md | sed '1d;/^## /d')"
           gh release create "$GITHUB_REF_NAME" dist/autobot_flow-* dist/SHA256SUMS \
             --verify-tag --title "autobot-flow $GITHUB_REF_NAME" --notes "$notes"
+
+  pypi:
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: pypi
+      url: https://pypi.org/p/autobot-flow
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.12"
+      - name: Check that the tag matches the package version
+        run: test "$GITHUB_REF_NAME" = "v$(uv run python -c 'import autobot_flow; print(autobot_flow.__version__)')"
+      - name: Build
+        run: uv build
+      - name: Publish to PyPI with trusted publishing
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
