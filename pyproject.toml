@@ -196,3 +196,24 @@ forbidden_modules = [
     "autobot_flow.harness",
     "autobot_flow.compiler",
 ]
+
+[[tool.importlinter.contracts]]
+name = "service is only imported by the command line"
+type = "forbidden"
+source_modules = [
+    "autobot_flow.spec",
+    "autobot_flow.kernel",
+    "autobot_flow.authority",
+    "autobot_flow.store",
+    "autobot_flow.actions",
+    "autobot_flow.adapters",
+    "autobot_flow.compiler",
+    "autobot_flow.harness",
+    "autobot_flow.effects",
+    "autobot_flow.testing",
+    "autobot_flow.app.runner",
+    "autobot_flow.app.workflow",
+    "autobot_flow.app.simulate",
+    "autobot_flow.app.starter",
+]
+forbidden_modules = ["autobot_flow.service"]

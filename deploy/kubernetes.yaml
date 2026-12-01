@@ -1,0 +1,96 @@
+# Example. Not tested on a live cluster.
+# Only syntax and policy are checked, by scripts/check_deploy_files.py.
+#
+# Before applying, create what the manifests refer to (values are yours, never commit them):
+#   kubectl create secret generic autobot-flow-tokens \
+#     --from-literal=service-token="$AUTOBOT_FLOW_SERVICE_TOKEN" \
+#     --from-literal=operator-token="$AUTOBOT_FLOW_OPERATOR_TOKEN"
+#   kubectl create configmap autobot-flow-workflow --from-file=./workflow
+# Replace autobot-flow:REPLACE_ME with an image you built and pushed yourself.
+# One replica with Recreate: the state is one SQLite file and one service may use it.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: autobot-flow-data
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: autobot-flow
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: autobot-flow
+  template:
+    metadata:
+      labels:
+        app: autobot-flow
+    spec:
+      terminationGracePeriodSeconds: 40
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+      containers:
+        - name: autobot-flow
+          image: autobot-flow:REPLACE_ME
+          ports:
+            - containerPort: 8080
+          env:
+            - name: AUTOBOT_FLOW_SERVICE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: autobot-flow-tokens
+                  key: service-token
+            - name: AUTOBOT_FLOW_OPERATOR_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: autobot-flow-tokens
+                  key: operator-token
+                  optional: true
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8080
+            periodSeconds: 10
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: workflow
+              mountPath: /workflow
+              readOnly: true
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: autobot-flow-data
+        - name: workflow
+          configMap:
+            name: autobot-flow-workflow
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: autobot-flow
+spec:
+  type: ClusterIP
+  selector:
+    app: autobot-flow
+  ports:
+    - port: 8080
+      targetPort: 8080

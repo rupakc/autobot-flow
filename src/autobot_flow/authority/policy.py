@@ -13,9 +13,10 @@ from autobot_flow.spec.flow import Effect, Risk
 from autobot_flow.spec.knowledge import RETRIEVE_TOOL
 from autobot_flow.spec.values import FlowError, FrozenModel, Problem, digest
 
-__all__ = ["Decision", "Policy"]
+__all__ = ["Decision", "Forecast", "Policy"]
 
 Outcome = Literal["allow", "ask", "block"]
+Forecast = Literal["runs", "depends", "holds", "blocked"]
 _LABELS: dict[str, dict[str, str]] = {
     "supervised": {"low": "ask", "high": "ask"},
     "semi-autonomous": {"low": "run", "high": "ask"},
@@ -87,6 +88,28 @@ class Policy:
         if effect == "read" and action == RETRIEVE_TOOL:
             rules += self._knowledge
         matching = [rule for rule in rules if rule.matches(action, arguments)]
+        return self._resolve(matching, effect, risk)
+
+    def hold_forecast(self, action: str, effect: Effect, risk: Risk) -> Forecast:
+        """Say, from the config alone, whether a tool will run, hold for a person or be blocked.
+
+        Rules are checked against arguments at call time, so this is conservative: any doubt is
+        ``depends`` or ``holds``, and ``runs`` is only returned when an empty call would be allowed.
+        """
+        rules = [*self._rules, *(self._reads if effect == "read" else [])]
+        named = [rule for rule in rules if fnmatchcase(action, rule.action)]
+        if not named:
+            return "holds"
+        fixed = [rule for rule in named if not rule.when]
+        conditional = len(fixed) != len(named)
+        outcome = self._resolve(fixed, effect, risk).outcome
+        if outcome == "block":
+            return "blocked"
+        if conditional:
+            return "depends"
+        return "runs" if outcome == "allow" else "holds"
+
+    def _resolve(self, matching: list[_Rule], effect: Effect, risk: Risk) -> Decision:
         effects = {rule.effect for rule in matching}
         if "deny" in effects:
             return Decision("block", "a rule denies it")

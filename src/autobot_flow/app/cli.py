@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import sys
 from collections.abc import Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
@@ -187,6 +188,33 @@ def _parser() -> argparse.ArgumentParser:
             )
     adopt = add("adopt", "Replace the saved plan with a session's best plan")
     adopt.add_argument("session")
+    serve = add("serve", "Run the saved plan as a service that accepts runs over HTTP")
+    serve.add_argument("--host", help="address to bind (default 127.0.0.1)")
+    serve.add_argument("--port", type=int, help="port to bind (default 8080)")
+    serve.add_argument("--state-dir", metavar="DIR", help="where runs.db is kept")
+    serve.add_argument("--workers", type=int, default=2, help="runs driven at once (default 2)")
+    serve.add_argument(
+        "--drain-seconds", type=float, default=30.0, help="wait this long on stop (default 30)"
+    )
+    serve.add_argument(
+        "--allow-fully-autonomous",
+        action="store_true",
+        help="confirm that a fully-autonomous workflow may be served",
+    )
+    serve.add_argument(
+        "--require-no-holds",
+        action="store_true",
+        help="refuse to start if any tool would always be held for a person",
+    )
+    serve.add_argument(
+        "--no-auth", action="store_true", help="no tokens; loopback only; every caller can approve"
+    )
+    serve.add_argument(
+        "--check", action="store_true", help="show what would be held and exit; binds nothing"
+    )
+    serve.add_argument(
+        "--probe", metavar="URL", help="check that a running service answers (for health checks)"
+    )
     add("doctor", "Show which models are ready to use", config=False)
     mcp = commands.add_parser("mcp", help="Pin and list MCP tool servers")
     mcp_commands = mcp.add_subparsers(dest="mcp_command", required=True)
@@ -608,7 +636,22 @@ def _run_command(args: argparse.Namespace) -> int:
         return _improve(args)
     if args.command == "adopt":
         return _adopt(args)
+    if args.command == "serve":
+        from autobot_flow.service import main as service
+
+        if args.probe:
+            return service.probe(args.probe)
+        state_dir = service.state_dir_option(args, os.environ)
+        workflow = Workflow.from_file(args.config, state_dir=state_dir)
+        return service.serve_command(args, workflow, os.environ)
     workflow = Workflow.from_file(args.config, on_event=_event)
+    if args.command in ("run", "resume"):
+        from autobot_flow.service.lock import StateLock
+
+        if StateLock.held_elsewhere(workflow.state_dir):
+            raise ValueError(
+                "a service is running on this state directory; use its API, or stop it first"
+            )
     if args.command == "sandbox":
         return _sandbox_command(workflow, args)
     if args.command == "plan":
@@ -662,7 +705,9 @@ def _run_command(args: argparse.Namespace) -> int:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Run one command. Exit codes: 0 done, 1 failed, 2 invalid use, 3 waiting for you."""
+    """Run one command. Exit codes: 0 done, 1 failed, 2 invalid use, 3 waiting for you.
+
+    ``serve`` returns 0 after a clean stop, 1 if it fails, 2 for a refused setting."""
     args = _parser().parse_args(argv)
     try:
         return _run_command(args)

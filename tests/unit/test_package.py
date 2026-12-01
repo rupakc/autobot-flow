@@ -23,9 +23,10 @@ SUBPACKAGES = [
     "effects",
     "actions",
     "app",
-    "testing",
     "retrieval",
     "sandbox",
+    "service",
+    "testing",
 ]
 
 
@@ -93,6 +94,7 @@ def test_import_contracts_cover_the_decided_rules() -> None:
         "testing never imports actions",
         "retrieval imports only spec",
         "evals imports only spec",
+        "service is only imported by the command line",
     }
     assert all(c["type"] == "forbidden" for c in contracts.values())
     assert not any(c.get("allow_indirect_imports") for c in contracts.values())

@@ -14,8 +14,18 @@ from typing import Any, cast
 from pydantic import JsonValue
 
 from autobot_flow.adapters.base import Message
+from autobot_flow.spec.values import digest
 
-__all__ = ["CallRecord", "IndexRecord", "Item", "RunRecord", "RunStore", "StepRecord"]
+__all__ = [
+    "CallRecord",
+    "IndexRecord",
+    "Item",
+    "JournalEntry",
+    "RunRecord",
+    "RunStore",
+    "RunSummary",
+    "StepRecord",
+]
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
@@ -38,6 +48,11 @@ CREATE TABLE IF NOT EXISTS indexes (
 CREATE TABLE IF NOT EXISTS sandbox_events (
   run TEXT, step TEXT, idx INTEGER, seq INTEGER, phase TEXT NOT NULL, data TEXT NOT NULL,
   created TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (run, step, idx, seq));
+CREATE TABLE IF NOT EXISTS submissions (
+  key TEXT PRIMARY KEY, run TEXT, inputs_digest TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS journal (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, run TEXT, at TEXT DEFAULT CURRENT_TIMESTAMP,
+  kind TEXT NOT NULL, actor TEXT NOT NULL DEFAULT '', detail TEXT);
 """
 _SANDBOX_PHASES = ("planned", "outcome")
 _CHOICES = {"approval": ("approve", "deny"), "uncertain": ("done", "retry")}
@@ -99,6 +114,27 @@ class IndexRecord:
     bytes: int | None
 
 
+@dataclass(frozen=True)
+class RunSummary:
+    """A run without its config, plan or inputs."""
+
+    id: str
+    created: str
+    status: str
+
+
+@dataclass(frozen=True)
+class JournalEntry:
+    """One service event. Details never hold inputs, arguments, free text or tokens."""
+
+    id: int
+    run: str
+    at: str
+    kind: str
+    actor: str
+    detail: JsonValue
+
+
 def _dump(value: object) -> str:
     return json.dumps(value, ensure_ascii=False)
 
@@ -138,6 +174,102 @@ class RunStore:
                 [(run, step) for step in steps],
             )
         return run
+
+    def create_once(
+        self,
+        config: str,
+        plan: str,
+        inputs: dict[str, JsonValue],
+        steps: Sequence[str],
+        *,
+        key: str,
+        actor: str,
+    ) -> tuple[str, bool]:
+        """Create a run once per key. Returns the run id and whether it was just created."""
+        run = uuid.uuid4().hex[:10]
+        try:
+            with self._db() as db:
+                db.execute(
+                    "INSERT INTO submissions (key, run, inputs_digest) VALUES (?, ?, ?)",
+                    (key, run, digest(inputs)),
+                )
+                db.execute(
+                    "INSERT INTO runs (id, status, config, plan, inputs) "
+                    "VALUES (?, 'running', ?, ?, ?)",
+                    (run, config, plan, _dump(inputs)),
+                )
+                db.executemany(
+                    "INSERT INTO steps (run, id, status) VALUES (?, ?, 'pending')",
+                    [(run, step) for step in steps],
+                )
+                db.execute(
+                    "INSERT INTO journal (run, kind, actor) VALUES (?, 'submitted', ?)",
+                    (run, actor),
+                )
+        except sqlite3.IntegrityError:
+            with self._db() as db:
+                row = db.execute("SELECT run FROM submissions WHERE key = ?", (key,)).fetchone()
+            return str(row["run"]), False
+        return run, True
+
+    def submission_digest(self, key: str) -> str | None:
+        with self._db() as db:
+            row = db.execute(
+                "SELECT inputs_digest FROM submissions WHERE key = ?", (key,)
+            ).fetchone()
+        return None if row is None else str(row["inputs_digest"])
+
+    def log(self, run: str, kind: str, actor: str = "", detail: JsonValue = None) -> None:
+        with self._db() as db:
+            db.execute(
+                "INSERT INTO journal (run, kind, actor, detail) VALUES (?, ?, ?, ?)",
+                (run, kind, actor, _dump(detail)),
+            )
+
+    def journal(self, run: str) -> list[JournalEntry]:
+        with self._db() as db:
+            rows = db.execute("SELECT * FROM journal WHERE run = ? ORDER BY id", (run,)).fetchall()
+        return [
+            JournalEntry(
+                row["id"],
+                row["run"],
+                row["at"],
+                row["kind"],
+                row["actor"],
+                json.loads(row["detail"]) if row["detail"] else None,
+            )
+            for row in rows
+        ]
+
+    def summaries(self, limit: int = 50) -> list[RunSummary]:
+        with self._db() as db:
+            rows = db.execute(
+                "SELECT id, created, status FROM runs ORDER BY created DESC, rowid DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [RunSummary(row["id"], row["created"], row["status"]) for row in rows]
+
+    def resumable(self) -> list[str]:
+        """Runs that are running (or stopped before saving their status), or waiting with no
+        open item left."""
+        with self._db() as db:
+            rows = db.execute(
+                "SELECT id FROM runs WHERE status = 'running' OR (status = 'waiting' AND "
+                "NOT EXISTS (SELECT 1 FROM items WHERE run = runs.id AND answer IS NULL)) "
+                "ORDER BY rowid"
+            ).fetchall()
+        return [str(row["id"]) for row in rows]
+
+    def claims_since_progress(self, run: str) -> int:
+        """Count ``claimed`` entries after the latest ``finished`` or ``resumed`` entry."""
+        with self._db() as db:
+            row = db.execute(
+                "SELECT COUNT(*) AS n FROM journal WHERE run = ? AND kind = 'claimed' AND id > "
+                "COALESCE((SELECT MAX(id) FROM journal WHERE run = ? "
+                "AND kind IN ('finished', 'resumed')), 0)",
+                (run, run),
+            ).fetchone()
+        return int(row["n"])
 
     def runs(self) -> list[RunRecord]:
         with self._db() as db:
@@ -336,8 +468,8 @@ class RunStore:
             row["answer"],
         )
 
-    def answer(self, item: str, answer: str) -> Item:
-        """Answer an open item once."""
+    def answer(self, item: str, answer: str, actor: str | None = None) -> Item:
+        """Answer an open item once. With an actor, the answer is also journaled."""
         with self._db() as db:
             row = db.execute("SELECT * FROM items WHERE id = ?", (item,)).fetchone()
             if row is None:
@@ -353,6 +485,16 @@ class RunStore:
             if not changed:
                 raise ValueError("this was already answered")
             row = db.execute("SELECT * FROM items WHERE id = ?", (item,)).fetchone()
+            if actor is not None:
+                detail: dict[str, JsonValue] = {"item": item, "kind": row["kind"]}
+                if choices:
+                    detail["choice"] = answer
+                else:
+                    detail["length"] = len(answer)
+                db.execute(
+                    "INSERT INTO journal (run, kind, actor, detail) VALUES (?, 'answered', ?, ?)",
+                    (row["run"], actor, _dump(detail)),
+                )
         return self._item(row)
 
     def workspace(self, run: str) -> Path:
