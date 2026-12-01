@@ -41,6 +41,7 @@ import re
 from typing import Any, cast
 
 from jsonschema import Draft202012Validator
+from jsonschema.validators import validator_for
 from referencing import Registry
 
 from autobot_flow.spec.values import FlowError, JsonValue, Problem, canonical_json
@@ -52,6 +53,7 @@ __all__ = [
     "MAX_VALUE_BYTES",
     "MAX_VALUE_NODES",
     "MAX_WORK",
+    "argument_problems",
     "check_schema",
     "validate",
 ]
@@ -308,6 +310,35 @@ def _value_units(value: Any) -> int:
 
 def _limit(message: str) -> tuple[Problem, ...]:
     return (Problem("E_VALUE", "", message),)
+
+
+_OPEN_KEYS = (
+    "additionalProperties",
+    "patternProperties",
+    "unevaluatedProperties",
+    "allOf",
+    "anyOf",
+    "oneOf",
+    "$ref",
+    "if",
+)
+MAX_PROBLEMS = 8
+MAX_PROBLEM = 200
+
+
+def argument_problems(schema: dict[str, JsonValue], arguments: JsonValue) -> list[str]:
+    """List up to 8 short problems with tool arguments. The root is closed unless it's open."""
+    checked = schema
+    if "properties" in schema and not any(key in schema for key in _OPEN_KEYS):
+        checked = {**schema, "additionalProperties": False}
+    validator = validator_for(checked, default=Draft202012Validator)(
+        cast(Any, checked), registry=Registry()
+    )
+    errors = sorted(validator.iter_errors(arguments), key=lambda e: [str(p) for p in e.path])
+    return [
+        f"{'/'.join(str(p) for p in e.path) or '(root)'}: {e.message}"[:MAX_PROBLEM]
+        for e in errors[:MAX_PROBLEMS]
+    ]
 
 
 def validate(schema: JsonValue, value: JsonValue) -> tuple[Problem, ...]:

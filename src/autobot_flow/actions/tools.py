@@ -16,9 +16,18 @@ from pydantic import BaseModel, ConfigDict, JsonValue, create_model
 from pydantic_core import to_jsonable_python
 
 from autobot_flow.spec.flow import Effect, Risk
+from autobot_flow.spec.schemas import argument_problems
 from autobot_flow.spec.values import FlowError, Problem
 
-__all__ = ["Tool", "ToolError", "collect", "load_tools", "tool"]
+__all__ = [
+    "ArgumentError",
+    "Tool",
+    "ToolError",
+    "collect",
+    "load_tools",
+    "tool",
+    "validate_arguments",
+]
 
 F = TypeVar("F", bound=Callable[..., Any])
 _MARK = "__autobot_tool__"
@@ -26,6 +35,24 @@ _MARK = "__autobot_tool__"
 
 class ToolError(Exception):
     """Raise this from a tool when it failed and definitely changed nothing."""
+
+
+class ArgumentError(ValueError):
+    """The arguments don't match a tool's JSON Schema."""
+
+    def __init__(self, problems: list[str]) -> None:
+        super().__init__("; ".join(problems))
+        self.problems = problems
+
+
+def validate_arguments(schema: dict[str, JsonValue], arguments: JsonValue) -> dict[str, JsonValue]:
+    """Check arguments against a JSON Schema without changing them or adding defaults."""
+    if not isinstance(arguments, dict):
+        raise ArgumentError(["arguments must be a JSON object"])
+    problems = argument_problems(schema, arguments)
+    if problems:
+        raise ArgumentError(problems)
+    return arguments
 
 
 @dataclass(frozen=True)
@@ -36,17 +63,25 @@ class Tool:
     risk: Risk
     arguments: type[BaseModel]
     function: Callable[..., Any]
+    json_schema: dict[str, JsonValue] | None = None
+    origin: str = "python"
 
     @property
     def schema(self) -> dict[str, JsonValue]:
+        if self.json_schema is not None:
+            return self.json_schema
         return cast("dict[str, JsonValue]", self.arguments.model_json_schema())
 
     def parse(self, arguments: JsonValue) -> dict[str, JsonValue]:
         """Check the arguments, add defaults, and return JSON values."""
+        if self.json_schema is not None:
+            return validate_arguments(self.json_schema, arguments)
         model = self.arguments.model_validate(arguments)
         return cast("dict[str, JsonValue]", model.model_dump(mode="json"))
 
     async def call(self, arguments: dict[str, JsonValue]) -> JsonValue:
+        if self.json_schema is not None:
+            return cast("JsonValue", to_jsonable_python(await self.function(**arguments)))
         model = self.arguments.model_validate(arguments)
         values = {name: getattr(model, name) for name in self.arguments.model_fields}
         if inspect.iscoroutinefunction(self.function):

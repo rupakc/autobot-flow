@@ -10,7 +10,7 @@ from decimal import Decimal
 
 from pydantic import JsonValue, ValidationError
 
-from autobot_flow.actions.tools import Tool, ToolError
+from autobot_flow.actions.tools import ArgumentError, Tool, ToolError
 from autobot_flow.adapters.base import Message, Model, ModelError
 from autobot_flow.authority.policy import Policy
 from autobot_flow.harness.agent import AgentError, Paused, run_agent
@@ -308,6 +308,8 @@ class _StepHost:
             return f"Error: this agent has no tool with that name. Its tools are {[*self.tools]}."
         try:
             parsed = tool.parse(arguments)
+        except ArgumentError as exc:
+            return "Error: those arguments aren't valid: " + json.dumps(exc.problems)
         except ValidationError as exc:
             errors = exc.errors(include_input=False, include_url=False, include_context=False)
             return "Error: those arguments aren't valid: " + json.dumps(errors, default=str)

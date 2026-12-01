@@ -10,8 +10,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic import BaseModel
 
 from autobot_flow import FlowError, ToolError, Workflow, tool
+from autobot_flow.actions.tools import Tool
 from autobot_flow.adapters.base import Completion, Message, ModelError
 from autobot_flow.app.starter import write_starter
 from autobot_flow.harness.replies import parse_object
@@ -461,3 +463,22 @@ def test_missing_model_bad_tools_and_running_loop(tmp_path: Path) -> None:
 def test_replies_need_exactly_one_object(text: str) -> None:
     with pytest.raises(ValueError, match="exactly one"):
         parse_object(text)
+
+
+def test_invalid_arguments_for_a_json_schema_tool_are_not_recorded(tmp_path: Path) -> None:
+    async def invoke(**arguments: Any) -> str:
+        raise AssertionError("must not run")
+
+    schema: dict[str, Any] = {
+        "type": "object",
+        "properties": {"title": {"type": "string"}},
+        "required": ["title"],
+    }
+    model = Script([call("ext.t", title=1), final("done")])
+    workflow, plan = make(tmp_path, model, rules=[{"action": "ext.t", "effect": "allow"}])
+    workflow.tools["ext.t"] = Tool("ext.t", "d", "change", "high", BaseModel, invoke, schema)
+    plan = make_plan(workflow.config, ["ext.t"])
+    result = workflow.run(plan=plan)
+    assert result.output == "done"
+    assert model.calls[1][-1].content.startswith("Error: those arguments aren't valid: [")
+    assert all(workflow.store.call(result.run_id, "one", i) is None for i in range(10))
