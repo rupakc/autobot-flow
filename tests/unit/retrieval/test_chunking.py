@@ -82,3 +82,14 @@ def test_chunks_are_deterministic_and_cover_every_paragraph() -> None:
     joined = "\n".join(c.text for c in a)
     assert all(f"paragraph {i} " in joined for i in range(30))
     assert all(len(c.text) <= 400 for c in a)
+
+
+def test_edge_shapes() -> None:
+    lead = chunk_document("a.txt", "short " + "y" * 450, "text", max_chars=200, overlap_chars=0)
+    assert [len(c.text) for c in lead] == [5, 200, 200, 50]
+    lone = chunk_document(
+        "a.txt", "a" * 90 + "\n\n" + "c" * 190, "text", max_chars=200, overlap_chars=100
+    )
+    assert [c.text for c in lone] == ["a" * 90, "c" * 190]
+    tidy = chunk_document("a.txt", "One. Two.", "text", max_chars=200, overlap_chars=0)
+    assert [c.text for c in tidy] == ["One. Two."]

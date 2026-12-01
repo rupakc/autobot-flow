@@ -84,8 +84,7 @@ def _split_words(text: str, limit: int) -> list[str]:
             current = word
         else:
             current = f"{current} {word}" if current else word
-    if current:
-        pieces.append(current)
+    pieces.append(current)  # callers pass text with at least one word
     return pieces
 
 
