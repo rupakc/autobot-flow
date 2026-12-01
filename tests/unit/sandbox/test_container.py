@@ -246,7 +246,12 @@ async def test_the_real_runner_runs_a_client_with_output_exit_code_and_stdin() -
         [sys.executable, "-c", "import sys;print(sys.stdin.read()+'!');sys.exit(4)"],
         stdin=b"hey", timeout=20, cap=1000,
     )  # fmt: skip
-    assert (r.code, r.stdout, r.timed_out, r.truncated) == (4, "hey!\n", False, False)
+    assert (r.code, r.stdout.replace("\r\n", "\n"), r.timed_out, r.truncated) == (
+        4,
+        "hey!\n",
+        False,
+        False,
+    )
 
 
 @sync

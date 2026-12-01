@@ -15,7 +15,7 @@ from autobot_flow.sandbox.local import LocalBackend
 async def test_without_resource_the_program_still_runs_and_gaps_are_listed() -> None:
     backend = LocalBackend(platform=Platform("other", False))
     r = await backend.run(req(PY, "-c", "print('ok')"))
-    assert r.stdout == "ok\n" and r.applied == ()
+    assert r.stdout.replace("\r\n", "\n") == "ok\n" and r.applied == ()
     assert set(r.not_applied) == {"cpu", "memory", "file_size", "open_files"}
     assert all("not enforced" in reason for reason in r.not_applied.values())
 
@@ -71,4 +71,4 @@ async def test_a_process_group_that_will_not_go_away_is_reported_unconfirmed(
     monkeypatch.setattr(local, "_CONFIRM_SECONDS", 0.05)
     backend = LocalBackend(platform=Platform("other", False))
     r = await backend.run(req(PY, "-c", "print(1)"))
-    assert r.cleanup == "unconfirmed" and r.stdout == "1\n"
+    assert r.cleanup == "unconfirmed" and r.stdout.replace("\r\n", "\n") == "1\n"
