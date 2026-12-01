@@ -19,6 +19,7 @@ from autobot_flow.adapters.registry import create_model
 from autobot_flow.app.runner import Event, Runner, RunResult
 from autobot_flow.app.sandbox_check import SandboxReport, check_sandbox, sandbox_report
 from autobot_flow.app.simulate import SimulationReport, simulate
+from autobot_flow.app.toolbox import GovernedToolbox
 from autobot_flow.authority.policy import Forecast, Policy
 from autobot_flow.compiler.planner import PlanDraft, make_plan
 from autobot_flow.retrieval.sources import scan_source
@@ -70,8 +71,8 @@ def _sync(make: Callable[[], Any], name: str) -> Any:
 class Workflow:
     """A workflow that can be planned, simulated, run and resumed.
 
-    ``tools`` are functions with the ``@tool`` decorator. ``models`` can replace configured models
-    with your own objects.
+    ``tools`` are functions with the ``@tool`` decorator, or ready-made ``Tool`` objects.
+    ``models`` can replace configured models with your own objects.
     """
 
     def __init__(
@@ -79,7 +80,7 @@ class Workflow:
         config: WorkflowConfig,
         *,
         root: Path | None = None,
-        tools: Iterable[Callable[..., Any]] = (),
+        tools: Iterable[Callable[..., Any] | Tool] = (),
         models: Mapping[str, Model] | None = None,
         on_event: Callable[[Event], None] = lambda event: None,
         mcp_connector: Connector | None = None,
@@ -483,6 +484,21 @@ class Workflow:
     def resume(self, run_id: str) -> RunResult:
         result: RunResult = _sync(lambda: self.aresume(run_id), "resume")
         return result
+
+    def toolbox(self, expose: Iterable[str], *, run_id: str | None = None) -> GovernedToolbox:
+        """Let another framework's agent call the listed tools, through the same rules and records.
+
+        ``expose`` must name the tools; there is no "everything". Pass ``run_id`` to continue an
+        earlier session. See ``GovernedToolbox`` for what is and isn't controlled.
+        """
+        return GovernedToolbox(
+            store=self.store,
+            config=self.config,
+            tools=self.tools,
+            expose=expose,
+            run_id=run_id,
+            on_event=self.on_event,
+        )
 
     def answer(self, item_id: str, answer: str) -> Item:
         """Answer a question. For approvals, use ``approve`` or ``deny``.

@@ -23,7 +23,7 @@ from autobot_flow.spec.config import WorkflowConfig
 from autobot_flow.spec.flow import FlowPlan, StepSpec
 from autobot_flow.store.runs import CallRecord, Item, RunStore
 
-__all__ = ["BudgetError", "Event", "RunResult", "Runner"]
+__all__ = ["BudgetError", "Event", "RunResult", "Runner", "StepHost"]
 
 MAX_RESULT = 50_000
 
@@ -185,7 +185,7 @@ class Runner:
             else {},
         }
         tools = [self.tools[name] for name in agent.tools]
-        host = _StepHost(self, step.id, {tool.name: tool for tool in tools}, agent.model)
+        host = StepHost(self, step.id, {tool.name: tool for tool in tools}, agent.model)
         try:
             output = await run_agent(agent, step.task, context, tools, host)
         except Paused:
@@ -288,7 +288,7 @@ class Runner:
         self.store.finish(self.run_id, "running", review)
 
 
-class _StepHost:
+class StepHost:
     """Connects one agent to the runner."""
 
     def __init__(self, runner: Runner, step: str, tools: Mapping[str, Tool], model: str) -> None:

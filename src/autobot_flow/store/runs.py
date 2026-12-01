@@ -139,6 +139,14 @@ def _dump(value: object) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
+def _canonical(value: object) -> str:
+    return json.dumps(value, sort_keys=True, ensure_ascii=False)
+
+
+def _canonical_text(text: str) -> str:
+    return _canonical(json.loads(text))
+
+
 class RunStore:
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -374,6 +382,45 @@ class RunStore:
                 "DELETE FROM items WHERE run = ? AND step = ? AND idx = ? AND kind = 'uncertain'",
                 key,
             )
+
+    def external_index(self, run: str, step: str, tool: str, arguments: JsonValue) -> int:
+        """The call index for a request that arrives from outside the runner.
+
+        In order: an unfinished call with the same tool and arguments; else an approval for the
+        same tool and arguments that has no call yet; else the next free index. A finished call
+        is never matched, so the same request made again is a new invocation.
+        """
+        wanted = _canonical(arguments)
+        with self._db() as db:
+            calls = db.execute(
+                "SELECT idx, tool, arguments, result FROM calls "
+                "WHERE run = ? AND step = ? ORDER BY idx",
+                (run, step),
+            ).fetchall()
+            items = db.execute(
+                "SELECT idx, kind, details FROM items WHERE run = ? AND step = ? ORDER BY idx",
+                (run, step),
+            ).fetchall()
+        for row in calls:
+            if (
+                row["result"] is None
+                and row["tool"] == tool
+                and _canonical_text(row["arguments"]) == wanted
+            ):
+                return int(row["idx"])
+        started = {row["idx"] for row in calls}
+        for row in items:
+            if row["kind"] != "approval" or row["idx"] in started:
+                continue
+            details = json.loads(row["details"])
+            if (
+                isinstance(details, dict)
+                and details.get("tool") == tool
+                and _canonical(details.get("arguments")) == wanted
+            ):
+                return int(row["idx"])
+        used = [row["idx"] for row in calls] + [row["idx"] for row in items]
+        return max(used) + 1 if used else 0
 
     def finish_call(self, run: str, step: str, index: int, result: str) -> None:
         with self._db() as db:

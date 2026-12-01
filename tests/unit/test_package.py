@@ -52,7 +52,12 @@ def test_test_tools_are_only_in_the_dev_group() -> None:
     dev = " ".join(PYPROJECT["dependency-groups"]["dev"]).lower()
     for tool in ("pytest", "mypy", "ruff", "import-linter"):
         assert tool in dev
-    assert set(PYPROJECT["project"].get("optional-dependencies", {})) == {"mcp", "retrieval-local"}
+    assert set(PYPROJECT["project"].get("optional-dependencies", {})) == {
+        "mcp",
+        "retrieval-local",
+        "langchain",
+        "openai-agents",
+    }
 
 
 def test_mcp_is_only_an_optional_extra() -> None:
@@ -95,6 +100,7 @@ def test_import_contracts_cover_the_decided_rules() -> None:
         "retrieval imports only spec",
         "evals imports only spec",
         "service is only imported by the command line",
+        "adapters import no other project layer except spec",
     }
     assert all(c["type"] == "forbidden" for c in contracts.values())
     assert not any(c.get("allow_indirect_imports") for c in contracts.values())
