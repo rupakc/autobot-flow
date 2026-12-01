@@ -20,7 +20,7 @@ from autobot_flow.spec.flow import FlowPlan
 from autobot_flow.spec.values import Budget
 from autobot_flow.store.runs import RunStore
 
-__all__ = ["SimulationReport", "simulate"]
+__all__ = ["SimulationReport", "fake_tools", "simulate"]
 
 _MAX_TOOLS = 15
 
@@ -93,6 +93,11 @@ async def _fake_tool(**_: Any) -> dict[str, bool]:
     return {"simulated": True}
 
 
+def fake_tools(tools: Mapping[str, Tool]) -> dict[str, Tool]:
+    """The same tools, with their schemas, but every function returns ``{"simulated": True}``."""
+    return {name: replace(tool, function=_fake_tool) for name, tool in tools.items()}
+
+
 async def simulate(
     config: WorkflowConfig,
     plan: FlowPlan,
@@ -108,7 +113,7 @@ async def simulate(
         on_event(event)
 
     unlimited = config.model_copy(update={"budget": Budget()})
-    fakes = {name: replace(tool, function=_fake_tool) for name, tool in tools.items()}
+    fakes = fake_tools(tools)
     approvals: list[str] = []
     blocked: list[str] = []
     warnings: list[str] = []

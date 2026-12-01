@@ -203,6 +203,32 @@ class Workflow:
         )
         return await self.aresume(run)
 
+    def make_runner(
+        self,
+        run_id: str,
+        store: RunStore,
+        *,
+        plan: FlowPlan,
+        config: WorkflowConfig | None = None,
+        tools: Mapping[str, Tool] | None = None,
+        review: bool = True,
+    ) -> Runner:
+        """Build the runner that real runs and eval runs share.
+
+        The reviewer is the model keyed ``reviewer`` if there is one, else ``default``.
+        """
+        return Runner(
+            run_id=run_id,
+            store=store,
+            config=config if config is not None else self.config,
+            plan=plan,
+            tools=self.tools if tools is None else tools,
+            model_for=self._model,
+            on_event=self.on_event,
+            review=review,
+            reviewer="reviewer" if "reviewer" in self._model_keys() else "default",
+        )
+
     async def aresume(self, run_id: str) -> RunResult:
         """Continue a run, using the plan, rules, models and MCP servers it started with."""
         store = self.store
@@ -210,7 +236,10 @@ class Workflow:
         config = load_model(WorkflowConfig, record.config.encode())
         plan = load_model(FlowPlan, record.plan.encode())
         saved = Workflow(
-            config.model_copy(update={"tools": [], "mcp": {}}), root=self.root, models=self._models
+            config.model_copy(update={"tools": [], "mcp": {}}),
+            root=self.root,
+            models=self._models,
+            on_event=self.on_event,
         )
         # Keep this run's own Python/file tools; rebuild its MCP tools from the saved config, so a
         # resumed run uses the servers, facts and pins it started with, not the ones in effect now.
@@ -229,16 +258,7 @@ class Workflow:
             for mcp_tool in mcp.build_tools(config, catalog, hub):
                 tools[mcp_tool.name] = mcp_tool
         check_plan(plan, tools=set(tools), models=saved._model_keys())
-        runner = Runner(
-            run_id=run_id,
-            store=store,
-            config=config,
-            plan=plan,
-            tools=tools,
-            model_for=saved._model,
-            on_event=self.on_event,
-            reviewer="reviewer" if "reviewer" in saved._model_keys() else "default",
-        )
+        runner = saved.make_runner(run_id, store, plan=plan, config=config, tools=tools)
         if hub is None:
             return await runner.drive()
         try:
