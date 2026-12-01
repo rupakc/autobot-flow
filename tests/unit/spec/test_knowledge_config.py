@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -111,3 +112,27 @@ def test_local_embedders_reject_remote_settings() -> None:
             cfg(knowledge=[src(retriever="dense", embedder={"provider": "hashing", **extra})])
     s = cfg(knowledge=[src(retriever="hybrid", embedder={"provider": "hashing"})]).knowledge[0]
     assert s.embedder is not None and not s.embedder.remote
+
+
+def test_knowledge_loads_from_a_yaml_file(tmp_path: Path) -> None:
+    from autobot_flow.spec.config import load_config
+
+    path = tmp_path / "autobot.yaml"
+    path.write_text(
+        "goal: Answer questions\n"
+        "knowledge:\n"
+        "  - name: handbook\n"
+        "    path: docs/handbook\n"
+        "    chunk: {max_chars: 800, overlap_chars: 100}\n"
+        "    top_k: 3\n"
+        "  - name: notes\n"
+        "    path: notes\n"
+        "    retriever: hybrid\n"
+        "    embedder: {provider: hashing, dimensions: 64}\n",
+        encoding="utf-8",
+    )
+    config = load_config(path)
+    assert [s.name for s in config.knowledge] == ["handbook", "notes"]
+    assert config.knowledge[0].chunk.max_chars == 800 and config.knowledge[0].top_k == 3
+    embedder = config.knowledge[1].embedder
+    assert embedder is not None and embedder.dimensions == 64
