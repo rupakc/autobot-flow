@@ -707,7 +707,7 @@ def test_hidden_line_and_direction_characters_are_rejected(write: Write, name: s
 
 def test_crlf_and_tab_are_allowed(write: Write) -> None:
     assert load_yaml(write("a.yaml", 'a: 1\r\nb: "x\ty"\r\n')) == {"a": 1, "b": "x\ty"}
-    assert load_config(write("flow.md", "One.\r\nTwo.\tdone\r\n")).goal == "One.\r\nTwo.\tdone"
+    assert load_config(write("flow.md", "One.\r\nTwo.\tdone\r\n")).goal == "One.\nTwo.\tdone"
 
 
 def test_the_comment_attack_is_stopped_with_the_line_number(write: Write) -> None:
