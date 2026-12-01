@@ -7,17 +7,20 @@ import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
+from pathlib import Path
 
 from pydantic import JsonValue, ValidationError
 
 from autobot_flow.actions.tools import ArgumentError, Tool, ToolError
 from autobot_flow.adapters.base import Message, Model, ModelError
-from autobot_flow.authority.policy import Policy
+from autobot_flow.authority.policy import Decision, Policy
 from autobot_flow.harness.agent import AgentError, Paused, run_agent
 from autobot_flow.harness.replies import parse_object
+from autobot_flow.sandbox.errors import SandboxRefused, SandboxUncertain
+from autobot_flow.sandbox.runtime import Sandbox, SandboxRuntime
 from autobot_flow.spec.config import WorkflowConfig
 from autobot_flow.spec.flow import FlowPlan, StepSpec
-from autobot_flow.store.runs import Item, RunStore
+from autobot_flow.store.runs import CallRecord, Item, RunStore
 
 __all__ = ["BudgetError", "Event", "RunResult", "Runner"]
 
@@ -63,6 +66,8 @@ class Runner:
         on_event: Callable[[Event], None] = lambda event: None,
         review: bool = True,
         reviewer: str = "default",
+        sandbox: SandboxRuntime | None = None,
+        root: Path | None = None,
     ) -> None:
         self.run_id = run_id
         self.store = store
@@ -77,6 +82,15 @@ class Runner:
         self.agents = {agent.name: agent for agent in plan.agents}
         self.record = store.run(run_id)
         self.usage = dict(self.record.usage)
+        self._sandbox = sandbox
+        self.root = root or Path.cwd()
+
+    @property
+    def sandbox(self) -> SandboxRuntime:
+        """The sandbox for command tools, built from this run's saved config on first use."""
+        if self._sandbox is None:
+            self._sandbox = Sandbox.from_config(self.config.sandbox, self.root)
+        return self._sandbox
 
     async def drive(self) -> RunResult:
         """Run until the workflow completes, fails or needs the user."""
@@ -326,6 +340,8 @@ class _StepHost:
                 return result
         if decision.outcome == "block":
             return f"Blocked: {decision.reason}. Don't try this action again."
+        if tool.command is not None:
+            return await self._use_sandboxed(index, name, tool, parsed, decision, previous, details)
         if not previous and decision.outcome == "ask":
             prompt = f"Allow {name}? ({decision.reason})"
             if self._wait(index, "approval", prompt, details) == "deny":
@@ -347,6 +363,67 @@ class _StepHost:
                 self.store.item(self.run, self.step, index, "uncertain", prompt, details)
                 raise Paused from exc
             result = f"Error: {type(exc).__name__}: {exc}"
+        if len(result) > MAX_RESULT:
+            result = result[:MAX_RESULT] + f"\n[Only the first {MAX_RESULT} characters are shown.]"
+        self.store.finish_call(self.run, self.step, index, result)
+        return result
+
+    async def _use_sandboxed(
+        self,
+        index: int,
+        name: str,
+        tool: Tool,
+        parsed: dict[str, JsonValue],
+        decision: Decision,
+        previous: CallRecord | None,
+        details: JsonValue,
+    ) -> str:
+        """Run a command tool. The gate has already said yes or ask; this can only refuse more.
+
+        Order: prepare (pure, may refuse, costs nothing) -> approval -> count -> record the call
+        and the plan -> run -> record the outcome. Nothing here retries a call that ran.
+        """
+        assert tool.command is not None
+        sandbox = self.runner.sandbox
+        try:
+            prepared = sandbox.prepare(name, tool.command, tool.effect, parsed)
+        except SandboxRefused as exc:
+            return f"Error: {exc}"
+        summary = prepared.summary()
+        shown: JsonValue = {**details, "sandbox": summary} if isinstance(details, dict) else summary
+        if not previous and decision.outcome == "ask":
+            prompt = f"Allow {name}? ({decision.reason})"
+            if self._wait(index, "approval", prompt, shown) == "deny":
+                return "The user didn't approve this action. Don't try it again."
+        self.runner.count_action()
+        if previous:
+            self.store.forget_call(self.run, self.step, index)
+        if not self.store.start_call(self.run, self.step, index, name, parsed):
+            raise AgentError("another process is already running this step")
+        self.store.record_sandbox(self.run, self.step, index, "planned", summary)
+        self.runner.on_event(Event("tool", self.step, name))
+        if prepared.gaps:
+            gaps = "; ".join(f"{limit}: {why}" for limit, why in sorted(prepared.gaps.items()))
+            self.runner.on_event(Event("sandbox", self.step, f"{name}: {gaps}"))
+        try:
+            value = await sandbox.run(prepared)
+            result = json.dumps(value, ensure_ascii=False)
+        except asyncio.CancelledError:
+            outcome: JsonValue = {"status": "cancelled", **prepared.record}
+            self.store.record_sandbox(self.run, self.step, index, "outcome", outcome)
+            raise
+        except SandboxRefused as exc:
+            self.store.record_sandbox(self.run, self.step, index, "outcome", prepared.record)
+            result = f"Error: {exc}"
+        except SandboxUncertain as exc:
+            self.store.record_sandbox(self.run, self.step, index, "outcome", prepared.record)
+            if tool.effect == "change":
+                prompt = f"{exc} Did the change happen?"
+                self.store.item(self.run, self.step, index, "uncertain", prompt, shown)
+                raise Paused from exc
+            result = f"Error: {exc}"
+        else:
+            self.store.record_sandbox(self.run, self.step, index, "outcome", prepared.record)
         if len(result) > MAX_RESULT:
             result = result[:MAX_RESULT] + f"\n[Only the first {MAX_RESULT} characters are shown.]"
         self.store.finish_call(self.run, self.step, index, result)

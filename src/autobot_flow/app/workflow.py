@@ -17,6 +17,7 @@ from autobot_flow.app.runner import Event, Runner, RunResult
 from autobot_flow.app.simulate import SimulationReport, simulate
 from autobot_flow.authority.policy import Policy
 from autobot_flow.compiler.planner import PlanDraft, make_plan
+from autobot_flow.sandbox.runtime import SandboxRuntime
 from autobot_flow.spec.config import WorkflowConfig, load_config
 from autobot_flow.spec.flow import FlowPlan, check_plan, plan_source
 from autobot_flow.spec.values import FlowError, Problem, load_model
@@ -69,8 +70,10 @@ class Workflow:
         models: Mapping[str, Model] | None = None,
         on_event: Callable[[Event], None] = lambda event: None,
         mcp_connector: Connector | None = None,
+        sandbox: SandboxRuntime | None = None,
     ) -> None:
         self.config = config
+        self._sandbox = sandbox
         self.root = (root or Path.cwd()).resolve()
         self.on_event = on_event
         self._mcp_connector = mcp_connector
@@ -238,6 +241,8 @@ class Workflow:
             model_for=saved._model,
             on_event=self.on_event,
             reviewer="reviewer" if "reviewer" in saved._model_keys() else "default",
+            sandbox=self._sandbox,
+            root=self.root,
         )
         if hub is None:
             return await runner.drive()

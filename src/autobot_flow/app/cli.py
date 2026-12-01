@@ -43,6 +43,7 @@ def _event(event: Event) -> None:
         "waiting": "waiting",
         "failed": "FAILED",
         "tool": "tool",
+        "sandbox": "limits",
         "reviewing": "Reviewing the result...",
     }
     text = " ".join(part for part in (labels[event.kind], event.step, event.message) if part)
