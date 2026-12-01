@@ -10,17 +10,26 @@ extracted and no binary is left behind. Local runs and CI both use this script.
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import http.client
+import io
+import os
 import platform
+import queue
+import socket
+import ssl
 import sys
 import tarfile
+import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
 import zipfile
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import urlparse
 
 VERSION = "8.30.1"
@@ -88,15 +97,108 @@ def platform_key(system: str, machine: str) -> str:
 
 ATTEMPTS = 4
 DELAYS = (1.0, 2.0, 4.0)  # seconds to wait before the 2nd, 3rd and 4th attempt
-TOTAL_SECONDS = 90.0  # no new attempt starts if its wait would pass this
+TOTAL_SECONDS = 90.0  # for everything: lookups, connections, redirects, reading and waits
+MAX_DOWNLOAD = 64 << 20  # bytes; the release archives are under 10 MiB
 RETRY_STATUSES = frozenset({408, 429, 618})  # 618: an expired signed redirect link; and all 5xx
 
 
+_DROPPED = (ConnectionError, TimeoutError, socket.gaierror, ssl.SSLEOFError,
+            http.client.IncompleteRead)  # fmt: skip
+_UNREACHABLE = frozenset({errno.ENETDOWN, errno.ENETUNREACH, errno.EHOSTUNREACH})
+
+
 def _retryable(exc: BaseException) -> bool:
-    """Temporary failures only. 404, 401, 403 and other client errors are final."""
+    """Temporary network and HTTP failures only. Client, certificate and local errors are final."""
     if isinstance(exc, urllib.error.HTTPError):
         return exc.code in RETRY_STATUSES or 500 <= exc.code <= 599
-    return isinstance(exc, OSError | http.client.HTTPException)  # connection, timeout, truncated
+    if isinstance(exc, urllib.error.URLError) and isinstance(exc.reason, OSError):
+        exc = exc.reason  # urllib wraps connection errors
+    return isinstance(exc, _DROPPED) or getattr(exc, "errno", None) in _UNREACHABLE
+
+
+def _require_scheme(url: str, schemes: Sequence[str]) -> None:
+    if urlparse(url).scheme not in schemes:
+        raise OSError("only https downloads are allowed")
+
+
+class _Reader(io.RawIOBase):
+    """Read a socket, waiting at most the time left for each receive (headers and body alike)."""
+
+    def __init__(self, sock: socket.socket, time_left: Callable[[], float]) -> None:
+        self._sock, self._time_left = sock, time_left
+        self._raw = sock.makefile("rb", buffering=0)
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer: bytearray) -> int | None:
+        self._sock.settimeout(self._time_left())
+        return self._raw.readinto(buffer)
+
+    def close(self) -> None:
+        self._raw.close()
+        super().close()
+
+
+def _fetch(url: str, schemes: Sequence[str], time_left: Callable[[], float]) -> bytes:
+    """One attempt. Every connection, including after a redirect, starts with the time left."""
+
+    def response(sock: socket.socket, *args: object, **kwargs: object) -> http.client.HTTPResponse:
+        reader = SimpleNamespace(makefile=lambda mode: io.BufferedReader(_Reader(sock, time_left)))
+        return http.client.HTTPResponse(reader, *args, **kwargs)
+
+    def connection(base: type[http.client.HTTPConnection]) -> Callable[..., object]:
+        def connect(host: str, **kwargs: object) -> http.client.HTTPConnection:
+            made = base(host, **{**kwargs, "timeout": time_left()})
+            made.response_class = response
+            return made
+
+        return connect
+
+    class Http(urllib.request.HTTPHandler):
+        def http_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
+            return self.do_open(connection(http.client.HTTPConnection), req)
+
+    class Https(urllib.request.HTTPSHandler):
+        def https_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
+            return self.do_open(connection(http.client.HTTPSConnection), req)
+
+    class Redirects(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore
+            _require_scheme(newurl, schemes)
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+    data = bytearray()
+    with urllib.request.build_opener(Http, Https, Redirects).open(url) as reply:
+        while piece := reply.read(1 << 16):  # a truncated chunked body raises IncompleteRead
+            data += piece
+            if len(data) > MAX_DOWNLOAD:
+                raise FetchError("the download is too large")
+        if reply.length:  # bytes still missing; read() does not report them
+            raise http.client.IncompleteRead(b"", reply.length)
+    return bytes(data)
+
+
+def _wait_for(fetch: Callable[[], bytes], seconds: float) -> bytes:
+    """Run fetch in a thread and stop waiting after `seconds`, dropping any later result.
+
+    Name lookups, and connecting to several addresses, can outlast any socket timeout."""
+    results: queue.SimpleQueue[bytes | BaseException] = queue.SimpleQueue()
+
+    def work() -> None:
+        try:
+            results.put(fetch())
+        except BaseException as exc:
+            results.put(exc)
+
+    threading.Thread(target=work, daemon=True).start()
+    try:
+        result = results.get(timeout=seconds)
+    except queue.Empty:
+        raise TimeoutError("the download took too long") from None
+    if isinstance(result, BaseException):
+        raise result
+    return result
 
 
 def download(
@@ -111,22 +213,32 @@ def download(
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
 ) -> None:
-    """Fetch url into dest, retrying temporary failures. Each retry starts from the original URL
-    (so it gets a fresh redirect) and nothing is written unless the whole body arrived."""
-    if urlparse(url).scheme not in schemes:
-        raise OSError("only https downloads are allowed")
+    """Fetch url into dest, retrying temporary failures until one deadline. Each retry starts from
+    the original URL (so it gets a fresh redirect). Nothing is written unless the whole body arrived
+    in time, and a failed write is never retried."""
+    _require_scheme(url, schemes)
     deadline = clock() + total
+
+    def time_left() -> float:
+        left = deadline - clock()
+        if left <= 0:
+            raise TimeoutError("the download took too long")
+        return left
+
+    def fetch() -> bytes:
+        return _fetch(url, schemes, lambda: min(timeout, time_left()))
+
     for attempt in range(attempts):
         try:
-            with urllib.request.urlopen(url, timeout=timeout) as response:
-                data = response.read()  # raises IncompleteRead on a truncated body
-            dest.write_bytes(data)
-            return
+            data = _wait_for(fetch, time_left())
+            time_left()  # fails if the data arrived too late
+            break
         except (OSError, http.client.HTTPException) as exc:
             wait = delays[min(attempt, len(delays) - 1)]
             if not _retryable(exc) or attempt == attempts - 1 or clock() + wait > deadline:
                 raise
             sleep(wait)
+    dest.write_bytes(data)
 
 
 def _sha256(path: Path) -> str:
@@ -168,18 +280,19 @@ def ensure_gitleaks(
     folder = tools_dir / f"gitleaks-{VERSION}"
     folder.mkdir(parents=True, exist_ok=True)
     archive = folder / asset
+    binary = folder / ("gitleaks.exe" if key.startswith("windows") else "gitleaks")
+    binary.unlink(missing_ok=True)
     if not archive.is_file() or _sha256(archive) != expected:
         archive.unlink(missing_ok=True)
         try:
-            download(f"{BASE_URL}/v{VERSION}/{asset}", archive)
+            with tempfile.TemporaryDirectory(prefix="download-", dir=folder) as tmp:
+                fresh = Path(tmp) / asset
+                download(f"{BASE_URL}/v{VERSION}/{asset}", fresh)
+                if _sha256(fresh) != expected:
+                    raise FetchError("checksum mismatch for the downloaded gitleaks archive")
+                os.replace(fresh, archive)  # it gets its real name only once verified
         except (OSError, ValueError, http.client.HTTPException) as exc:
-            archive.unlink(missing_ok=True)
             raise FetchError(f"download failed ({type(exc).__name__})") from exc
-        if _sha256(archive) != expected:
-            archive.unlink(missing_ok=True)
-            raise FetchError("checksum mismatch for the downloaded gitleaks archive")
-    binary = folder / ("gitleaks.exe" if key.startswith("windows") else "gitleaks")
-    binary.unlink(missing_ok=True)
     try:
         _extract_binary(archive, binary.name, binary)
     except (OSError, tarfile.TarError, zipfile.BadZipFile) as exc:

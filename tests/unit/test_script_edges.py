@@ -5,7 +5,6 @@ from __future__ import annotations
 import io
 import subprocess
 import sys
-import urllib.request
 import zipfile
 from pathlib import Path
 from types import ModuleType
@@ -135,14 +134,7 @@ def test_download_uses_https_only(
     with pytest.raises(OSError, match="https"):
         fg.download("http://example.invalid/x", tmp_path / "x")
 
-    class Response(io.BytesIO):
-        def __enter__(self) -> Response:
-            return self
-
-        def __exit__(self, *exc: object) -> None:
-            self.close()
-
-    monkeypatch.setattr(urllib.request, "urlopen", lambda url, timeout: Response(b"payload"))
+    monkeypatch.setattr(fg, "_fetch", lambda url, schemes, time_left: b"payload")
     fg.download("https://example.invalid/x", tmp_path / "x")
     assert (tmp_path / "x").read_bytes() == b"payload"
 
