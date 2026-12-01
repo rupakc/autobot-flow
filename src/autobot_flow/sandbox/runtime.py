@@ -22,7 +22,8 @@ from typing import Protocol
 from pydantic import JsonValue
 
 from autobot_flow.sandbox.backend import Backend, BackendRequest, BackendResult
-from autobot_flow.sandbox.capabilities import expected_gaps
+from autobot_flow.sandbox.capabilities import expected_gaps, find_runtime
+from autobot_flow.sandbox.container import ContainerBackend
 from autobot_flow.sandbox.env import build_env
 from autobot_flow.sandbox.errors import SandboxRefused, SandboxUncertain
 from autobot_flow.sandbox.local import LocalBackend
@@ -174,7 +175,12 @@ class Sandbox:
 
     @classmethod
     def from_config(cls, config: SandboxConfig, root: Path) -> Sandbox:
-        return cls(config, root)
+        """The standard-library backend, plus the container backend only if a profile needs it."""
+        environ = dict(os.environ)
+        backends: dict[str, Backend] = {"local": LocalBackend(environ=environ)}
+        if any(p.isolation == "container" for p in config.profiles.values()):
+            backends["container"] = ContainerBackend(find_runtime())
+        return cls(config, root, backends, environ)
 
     def prepare(
         self,
