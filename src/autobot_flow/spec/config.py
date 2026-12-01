@@ -47,6 +47,7 @@ from yaml.events import (
     SequenceEndEvent,
 )
 
+from autobot_flow.spec.mcp import SERVER_NAME, McpServer
 from autobot_flow.spec.values import (
     MAX_DEPTH,
     MAX_INT_DIGITS,
@@ -328,6 +329,7 @@ class WorkflowConfig(FrozenModel):
     amendments: str = "auto"
     on_expired: str = "warn"
     scenarios: list[str] = Field(default_factory=list)
+    mcp: dict[str, McpServer] = Field(default_factory=dict)
 
     @field_validator("version")
     @classmethod
@@ -371,6 +373,13 @@ class WorkflowConfig(FrozenModel):
             if not _MONEY.fullmatch(usd):
                 raise flow_value_error('must be a non-negative decimal such as 5 or "0.10"', "usd")
             return {**value, "usd": Decimal(usd)}
+        return value
+
+    @field_validator("mcp")
+    @classmethod
+    def _server_names(cls, value: dict[str, McpServer]) -> dict[str, McpServer]:
+        if not all(SERVER_NAME.fullmatch(name) for name in value):
+            raise flow_value_error("names are lower-case letters, digits, _ and -", "<key>")
         return value
 
     @model_validator(mode="after")
