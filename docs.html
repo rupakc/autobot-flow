@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>autobot-flow developer docs</title>
+<meta name="description" content="How to set up, run and extend autobot-flow workflows.">
+<meta name="theme-color" content="#0a4f78">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="brand" href="./"><img src="icon.svg" alt="" width="30" height="30">autobot-flow</a>
+  <nav aria-label="Main">
+    <a href="./#how">How it works</a>
+    <a href="./#compare">Compare</a>
+    <a href="docs.html" aria-current="page">Docs</a>
+    <a href="https://github.com/rupakc/autobot-flow">GitHub</a>
+  </nav>
+</header>
+<div class="docs">
+<aside>
+  <nav aria-label="On this page">
+    <a href="#quickstart">Quickstart</a>
+    <a href="#config">Config file</a>
+    <a href="#tools">Tools</a>
+    <a href="#rules">Rules</a>
+    <a href="#runs">Pause and resume</a>
+    <a href="#python">Python API</a>
+    <a href="#commands">Commands</a>
+    <a href="#models">Models</a>
+    <a href="#extend">Add your own model</a>
+    <a href="#limits">Limits</a>
+  </nav>
+</aside>
+<main id="main">
+<h1>Developer docs</h1>
+<p>These docs cover autobot-flow 0.2.0. Config files and the Python API may change before 1.0. The <a href="https://github.com/rupakc/autobot-flow/wiki">wiki</a> explains the design, algorithms and code in more detail.</p>
+
+<section id="quickstart">
+<h2>Quickstart</h2>
+<p>You need Python 3.11 or newer.</p>
+<pre><code>pip install https://github.com/rupakc/autobot-flow/releases/download/v0.2.0/autobot_flow-0.2.0-py3-none-any.whl
+mkdir demo
+cd demo
+autobot-flow doctor
+autobot-flow init --model claude-code:sonnet
+autobot-flow simulate
+autobot-flow run</code></pre>
+<p><code>doctor</code> looks for API keys and installed commands. It doesn't check that they work. <code>init</code> creates an example with a ready-made plan. <code>simulate</code> doesn't call any models. <code>run</code> uses the model you chose.</p>
+<p>For your own workflow, write <code>autobot.yaml</code>, then run <code>autobot-flow plan</code>. Planning uses your model, and it may ask you questions first. Review <code>autobot.plan.json</code> before you simulate and run it.</p>
+</section>
+
+<section id="config">
+<h2>Config file</h2>
+<pre><code>goal: &gt;
+  Read new support emails, draft a reply using our help articles,
+  and create a ticket when a person needs to step in.
+inputs:
+  mailbox: Which mailbox to read
+outputs:
+  summary: What was done for each email
+evaluation:
+  - Every factual statement cites a help article.
+models:
+  default: openai:MODEL_NAME
+  planner: anthropic:MODEL_NAME
+  reviewer: gemini:MODEL_NAME
+tools: [support_tools.py]
+autonomy: semi-autonomous
+rules:
+  - {action: read_*, effect: allow}
+  - {action: create_ticket, effect: allow, when: {project: SUPPORT}}
+  - {action: delete_*, effect: deny}
+budget: {model_calls: 50, minutes: 10}</code></pre>
+<div class="table-scroll"><table>
+<thead><tr><th scope="col">Setting</th><th scope="col">What it does</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>goal</code></th><td>What you want done. This is the only required setting, but you also need a model to make a plan. A <code>.md</code> or <code>.txt</code> file can hold just the goal. To use one, pass your model from Python.</td></tr>
+<tr><th scope="row"><code>inputs</code>, <code>outputs</code></th><td>Names and descriptions. Each run must include every input. Outputs tell the final step what to return, but their format isn't checked.</td></tr>
+<tr><th scope="row"><code>evaluation</code></th><td>What an AI reviewer checks at the end. Its answers are opinions, not proof.</td></tr>
+<tr><th scope="row"><code>models</code></th><td>Agents use <code>default</code> unless the plan chooses another model. <code>planner</code> and <code>reviewer</code> are optional.</td></tr>
+<tr><th scope="row"><code>tools</code></th><td>Python files with tools, relative to the config file.</td></tr>
+<tr><th scope="row"><code>autonomy</code></th><td><code>supervised</code>, <code>semi-autonomous</code>, <code>fully-autonomous</code>, or a name from <code>labels</code>.</td></tr>
+<tr><th scope="row"><code>labels</code></th><td>Your own autonomy levels, such as <code>careful: {low: run, high: ask}</code>.</td></tr>
+<tr><th scope="row"><code>rules</code>, <code>reads</code></th><td>What agents can do. <code>reads</code> entries only apply to reading tools. See <a href="#rules">Rules</a>.</td></tr>
+<tr><th scope="row"><code>budget</code></th><td>Limits for <code>usd</code>, <code>minutes</code>, <code>tokens</code>, <code>model_calls</code> and <code>actions</code> (tool calls). Put quotes around decimal amounts, such as <code>usd: "0.50"</code>. The minute limit starts again each time you resume. The other limits cover the whole run.</td></tr>
+</tbody></table></div>
+<p>If you change the goal, inputs, outputs, evaluation or list of tool files, make a new plan. New runs use your latest models, rules and autonomy level. <strong>A resumed run keeps the settings it started with</strong>, but uses your current tool code.</p>
+</section>
+
+<section id="tools">
+<h2>Tools</h2>
+<p>A tool is a Python function with type hints. Its docstring tells agents what it does.</p>
+<pre><code>from autobot_flow import ToolError, tool
+
+
+@tool(effect="read")
+def read_order(order_id: str) -&gt; dict[str, str]:
+    """Return one order."""
+    ...
+
+
+@tool(effect="change", risk="low")
+def add_note(order_id: str, text: str) -&gt; str:
+    """Add a note to an order."""
+    if not text:
+        raise ToolError("The note can't be empty")
+    ...</code></pre>
+<ul>
+<li>If you don't set any options, <code>@tool</code> treats the function as a high-risk change.</li>
+<li>Only mark a tool as <code>read</code> if it never changes anything. Unfinished reads may run again.</li>
+<li>For tools that make changes, only raise <code>ToolError</code> if you're sure nothing changed. After any other error, autobot-flow asks you what happened.</li>
+<li>Both normal and <code>async</code> functions work.</li>
+</ul>
+</section>
+
+<section id="rules">
+<h2>Rules</h2>
+<p>autobot-flow looks at every matching rule, in any order:</p>
+<ol>
+<li>If any rule says <code>deny</code>, the call is blocked.</li>
+<li>Otherwise, if any rule says <code>ask</code>, it asks you.</li>
+<li>If no rule matches, it asks you.</li>
+<li>If a rule allows a read, the read runs.</li>
+<li>For an allowed change, it asks if any rule has <code>approval: always</code>. If every matching rule has <code>approval: never</code>, the change runs.</li>
+<li>Otherwise, your autonomy level decides based on the risk.</li>
+</ol>
+<div class="table-scroll"><table>
+<thead><tr><th scope="col">Autonomy</th><th scope="col">Allowed low-risk change</th><th scope="col">Allowed high-risk change</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>supervised</code></th><td>Asks</td><td>Asks</td></tr>
+<tr><th scope="row"><code>semi-autonomous</code></th><td>Runs</td><td>Asks</td></tr>
+<tr><th scope="row"><code>fully-autonomous</code></th><td>Runs</td><td>Runs</td></tr>
+</tbody></table></div>
+<p>A rule can have <code>action</code>, <code>effect</code>, <code>when</code>, <code>risk</code> and <code>approval</code>. Tool names can include <code>*</code>. Values in <code>when</code> must match exactly. A rule's <code>risk</code> replaces the tool's own risk. If matching rules set different risks, high wins.</p>
+</section>
+
+<section id="runs">
+<h2>Pause and resume</h2>
+<p>Runs are saved in <code>.autobot-flow/runs.db</code>. If a run needs you and can't ask in the terminal, it stops and waits:</p>
+<pre><code>autobot-flow status
+autobot-flow approve ITEM_ID
+autobot-flow resume RUN_ID</code></pre>
+<p>You can also use <code>deny ITEM_ID</code>, or <code>answer ITEM_ID "your answer"</code> for a question.</p>
+<h3>When a change's result is unknown</h3>
+<p>If a change was interrupted or failed unexpectedly, check the other system first. Then use <code>answer ITEM_ID done</code> if the change happened, or <code>answer ITEM_ID retry</code> if it didn't. autobot-flow trusts your answer. If you choose <code>retry</code> after the change already happened, it'll happen twice.</p>
+</section>
+
+<section id="python">
+<h2>Python API</h2>
+<pre><code>from autobot_flow import Workflow
+
+workflow = Workflow.from_file("autobot.yaml")
+report = workflow.simulate()
+print(report.approvals, report.blocked, report.warnings)
+
+result = workflow.run({"mailbox": "support"})
+while result.status == "waiting":
+    for item in result.waiting:
+        print(item.prompt, item.details)
+        workflow.answer(item.id, input("Your answer: "))
+    result = workflow.resume(result.run_id)
+
+print(result.output, result.review, result.errors)</code></pre>
+<p>For approvals, answer <code>approve</code> or <code>deny</code>. If a change's result is unknown, answer <code>done</code> or <code>retry</code>. For questions, type your answer.</p>
+<p>To make a plan, call <code>workflow.plan()</code>. If it returns questions, call it again with a dictionary of your answers. Save a finished plan with <code>workflow.save_plan(draft.plan)</code>.</p>
+<p>In async code, use <code>aplan</code>, <code>asimulate</code>, <code>arun</code> and <code>aresume</code>. <code>Workflow.from_file</code> also accepts <code>tools=[...]</code>, <code>models={...}</code> and <code>on_event=...</code>. Pass the same tools and models again when you resume.</p>
+</section>
+
+<section id="commands">
+<h2>Commands</h2>
+<div class="table-scroll"><table>
+<thead><tr><th scope="col">Command</th><th scope="col">What it does</th></tr></thead>
+<tbody>
+<tr><th scope="row"><code>init</code></th><td>Create an example</td></tr>
+<tr><th scope="row"><code>doctor</code></th><td>Look for model keys and commands</td></tr>
+<tr><th scope="row"><code>plan</code>, <code>show</code></th><td>Make a plan, or show the saved one</td></tr>
+<tr><th scope="row"><code>simulate</code></th><td>Rehearse without calling models or tool functions</td></tr>
+<tr><th scope="row"><code>run</code>, <code>resume</code></th><td>Start or continue a run</td></tr>
+<tr><th scope="row"><code>status</code></th><td>Show runs and anything waiting for you</td></tr>
+<tr><th scope="row"><code>approve</code>, <code>deny</code>, <code>answer</code></th><td>Respond to a waiting item</td></tr>
+</tbody></table></div>
+<p>Put <code>--json</code> after a command to get JSON output. Set inputs with <code>run --input NAME=VALUE</code>, or use <code>run --inputs FILE</code> for a JSON file. To use another config file, put <code>-c FILE</code> after the command. This doesn't apply to <code>init</code> or <code>doctor</code>.</p>
+<p>Exit codes: 0 means done, 1 means failed, 2 means there's a problem with the command or config, and 3 means it's waiting for you.</p>
+</section>
+
+<section id="models">
+<h2>Models</h2>
+<p>Write models as <code>provider:model</code>. You can use <code>anthropic</code>, <code>openai</code>, <code>gemini</code>, <code>deepseek</code>, <code>qwen</code>, <code>perplexity</code>, <code>openai-compatible</code>, <code>claude-code</code>, <code>codex</code>, <code>gemini-cli</code>, <code>qwen-code</code> or <code>opencode</code>.</p>
+<p>Only Claude Code has been tested with the real service. The others have been tested with fake servers or commands. See the <a href="https://github.com/rupakc/autobot-flow/blob/main/docs/models.md">model setup guide</a>.</p>
+</section>
+
+<section id="extend">
+<h2>Add your own model</h2>
+<p>Any object with a <code>name</code> and this async method can be a model:</p>
+<pre><code>from autobot_flow import Workflow
+from autobot_flow.adapters.base import Completion
+
+
+class MyModel:
+    name = "my-company:my-model"
+
+    async def complete(self, messages, *, json_output=False, timeout=300.0):
+        text = await call_my_service(messages)  # replace with your own code
+        return Completion(text=text, model=self.name)
+
+
+workflow = Workflow.from_file("autobot.yaml", models={"default": MyModel()})</code></pre>
+<p>If a call fails, raise <code>ModelError</code> from the same module. To use a token limit, include both <code>input_tokens</code> and <code>output_tokens</code> in <code>Completion</code>. To use a cost limit, include <code>cost_usd</code> as a <code>Decimal</code>.</p>
+</section>
+
+<section id="limits">
+<h2>Limits</h2>
+<ul>
+<li>Your tools run as normal Python code with your permissions, not in a sandbox. Every command that opens a workflow also runs the top-level code in your tool files, including <code>plan</code> and <code>simulate</code>. Keep changes inside tool functions.</li>
+<li>A rehearsal can't tell you whether the models will do good work or your tools will work.</li>
+<li>Each agent can take up to 20 turns per step.</li>
+<li>Agents see up to 50,000 characters of each tool result. The AI reviewer sees up to 10,000.</li>
+<li>Inputs, conversations and tool results are sent to the models that need them. They're also saved unencrypted on your computer.</li>
+<li>Calls already in progress can go slightly over a usage limit.</li>
+<li>MCP, document search (RAG), adapters for other agent frameworks, sandboxing, cloud deployment and automatic improvement from evals aren't available yet.</li>
+</ul>
+</section>
+</main>
+</div>
+<footer>
+  <p>autobot-flow is open source under the MIT license. Made by Rupak Chakraborty.</p>
+  <p><a href="./">Home</a> <a href="https://github.com/rupakc/autobot-flow/wiki">Wiki</a> <a href="https://github.com/rupakc/autobot-flow/issues">Report a problem</a></p>
+</footer>
+</body>
+</html>

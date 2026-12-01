@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>autobot-flow: describe a workflow and let AI agents run it</title>
+<meta name="description" content="An open-source Python package. Describe a workflow, rehearse it without calling any models, and decide what AI agents can do on their own.">
+<meta name="theme-color" content="#0a4f78">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script src="engine.js" defer></script>
+<script src="comparison.js" defer></script>
+<script src="panel.js" defer></script>
+<script src="exhibits.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="brand" href="./"><img src="icon.svg" alt="" width="30" height="30">autobot-flow</a>
+  <nav aria-label="Main">
+    <a href="#how">How it works</a>
+    <a href="#compare">Compare</a>
+    <a href="docs.html">Docs</a>
+    <a href="https://github.com/rupakc/autobot-flow">GitHub</a>
+  </nav>
+</header>
+
+<main id="main">
+<section class="hero" aria-labelledby="title">
+  <div class="hero-copy">
+    <h1 id="title"><span>You set the signals.</span> <span>AI agents run the route.</span></h1>
+    <div>
+      <p>Describe a workflow in plain text. autobot-flow plans a team of AI agents, lets you rehearse the plan without calling any models, then runs it by your rules.</p>
+      <p class="actions">
+        <a class="button primary" href="#start">Install autobot-flow</a>
+        <a class="button" href="docs.html">Read the docs</a>
+      </p>
+    </div>
+  </div>
+
+  <div class="box" id="box">
+    <div class="diagram" id="diagram" role="img" aria-label="Track diagram. Two agents read the meeting notes in parallel. Their tracks join, then pass a signal before the brief is saved."></div>
+    <div class="desk">
+      <form class="levers" id="levers">
+        <div class="controls">
+          <button type="button" class="button primary" id="run">Run the workflow</button>
+          <button type="button" class="button power" id="power" disabled>Cut the power</button>
+        </div>
+        <fieldset>
+          <legend>Autonomy</legend>
+          <label><input type="radio" name="label" value="supervised"><span>Supervised</span></label>
+          <label><input type="radio" name="label" value="semi-autonomous" checked><span>Semi-autonomous</span></label>
+          <label><input type="radio" name="label" value="fully-autonomous"><span>Fully autonomous</span></label>
+        </fieldset>
+        <fieldset>
+          <legend>Rule for save_brief</legend>
+          <label><input type="radio" name="rule" value="allow" checked><span>Allow</span></label>
+          <label><input type="radio" name="rule" value="ask"><span>Ask</span></label>
+          <label><input type="radio" name="rule" value="deny"><span>Deny</span></label>
+          <label><input type="radio" name="rule" value="none"><span>No rule</span></label>
+        </fieldset>
+        <fieldset>
+          <legend>Risk of save_brief</legend>
+          <label><input type="radio" name="risk" value="low" checked><span>Low</span></label>
+          <label><input type="radio" name="risk" value="high"><span>High</span></label>
+        </fieldset>
+      </form>
+      <div class="logbook">
+        <div class="log-head"><h2>Logbook</h2><span id="count">save_brief has run 0 times</span></div>
+        <ol id="log" role="log" aria-live="polite"></ol>
+        <div id="decision" class="decision" hidden></div>
+      </div>
+    </div>
+  </div>
+  <p class="note">This is a simplified demo that runs in your browser. It doesn't call any AI models. It uses the same rules as the Python package, and tests check that the two agree. Try cutting the power while the train is in the tunnel.</p>
+  <noscript><p class="note">Turn on JavaScript to use the demos. You can read everything in the <a href="https://github.com/rupakc/autobot-flow/wiki">wiki</a> instead.</p></noscript>
+</section>
+
+<section id="how" class="how" aria-labelledby="how-title">
+  <div class="intro">
+    <h2 id="how-title">Six algorithms work together</h2>
+    <p>AI models suggest what to do. Ordinary code checks it, decides whether it's allowed and records what happens. Each part builds on well-known ideas, such as logging before acting. What makes autobot-flow different is how it combines them. Try each one below.</p>
+  </div>
+
+  <article class="exhibit">
+    <div class="about">
+      <h3>Strictest signal wins</h3>
+      <p>autobot-flow checks every matching rule, so their order doesn't matter. Deny beats ask, and ask beats allow. <strong>If no rule matches, it asks you</strong>, even in fully autonomous mode.</p>
+      <p><a href="https://github.com/rupakc/autobot-flow/blob/main/src/autobot_flow/authority/policy.py">See the rules code</a></p>
+    </div>
+    <div class="try" id="rules-demo">
+      <div class="fields">
+        <label>The agent wants to use
+          <select id="r-action">
+            <option value="read_orders" data-effect="read" data-risk="low">read_orders (read)</option>
+            <option value="issue_refund" data-effect="change" data-risk="high" selected>issue_refund (high-risk change)</option>
+            <option value="add_note" data-effect="change" data-risk="low">add_note (low-risk change)</option>
+            <option value="delete_customer" data-effect="change" data-risk="high">delete_customer (high-risk change)</option>
+            <option value="send_email" data-effect="change" data-risk="low">send_email (low-risk change)</option>
+          </select>
+        </label>
+        <label>Autonomy
+          <select id="r-label">
+            <option>supervised</option><option selected>semi-autonomous</option><option>fully-autonomous</option>
+          </select>
+        </label>
+      </div>
+      <fieldset class="rule-list">
+        <legend>Turn rules on or off</legend>
+        <label><input type="checkbox" value="0" checked><code>{action: read_*, effect: allow}</code></label>
+        <label><input type="checkbox" value="1" checked><code>{action: add_note, effect: allow}</code></label>
+        <label><input type="checkbox" value="2" checked><code>{action: issue_refund, effect: allow}</code></label>
+        <label><input type="checkbox" value="3" checked><code>{action: delete_*, effect: deny}</code></label>
+        <label><input type="checkbox" value="4"><code>{action: "*", effect: allow}</code></label>
+        <label><input type="checkbox" value="5"><code>{action: issue_refund, effect: ask}</code></label>
+      </fieldset>
+      <div class="verdict" id="r-verdict" aria-live="polite"></div>
+    </div>
+  </article>
+
+  <article class="exhibit flip">
+    <div class="about">
+      <h3>Record it first, never repeat it blindly</h3>
+      <p>Each tool call is saved before it starts. After a crash, finished calls use their saved results, and unfinished reads can run again. <strong>An unfinished change is never repeated automatically.</strong> autobot-flow asks you what happened.</p>
+      <p>Sometimes you'll have to check a change that never happened. In return, you avoid sending the same refund twice by accident, as long as you check before answering.</p>
+      <p><a href="https://github.com/rupakc/autobot-flow/blob/main/src/autobot_flow/app/runner.py">See the recovery code</a></p>
+    </div>
+    <div class="try" id="crash-demo">
+      <p class="scenario">An agent is sending a $40 refund. When does the power fail?</p>
+      <input type="range" id="c-moment" min="0" max="3" step="1" value="2" aria-label="When the power fails">
+      <ol class="moments" id="c-moments" aria-hidden="true">
+        <li>Before it's recorded</li><li>Recorded, not sent</li><li>Sent, result not saved</li><li>Result saved</li>
+      </ol>
+      <div class="outcomes" aria-live="polite" id="c-outcomes"></div>
+      <p class="small">This compares two general approaches, not products. "Automatic retry" assumes the refund service can't detect duplicates. The autobot-flow result assumes you check before you answer.</p>
+    </div>
+  </article>
+
+  <article class="exhibit">
+    <div class="about">
+      <h3>A plan has to pass inspection</h3>
+      <p>A model writes the plan, but it can't approve it. Code checks for made-up tools, missing steps and steps stuck in a loop. Any problems go back to the model, which gets <strong>up to three tries to fix them</strong>. It can also ask you questions first.</p>
+      <p><a href="https://github.com/rupakc/autobot-flow/blob/main/src/autobot_flow/compiler/planner.py">See the planning code</a></p>
+    </div>
+    <div class="try" id="plan-demo">
+      <p class="scenario" id="p-title"></p>
+      <div class="plan-steps" id="p-steps"></div>
+      <div id="p-result" aria-live="polite"></div>
+      <button type="button" class="button primary" id="p-next">Check this plan</button>
+    </div>
+  </article>
+
+  <article class="exhibit flip">
+    <div class="about">
+      <h3>Every step starts as soon as it can</h3>
+      <p>A step starts when everything it's waiting for has finished. Steps that don't depend on each other run in parallel. <strong>If one step fails, only the steps that need it are skipped.</strong></p>
+      <p><a href="https://github.com/rupakc/autobot-flow/blob/main/src/autobot_flow/app/runner.py">See the scheduling code</a></p>
+    </div>
+    <div class="try" id="time-demo">
+      <fieldset class="links">
+        <legend>Choose which steps wait for each other</legend>
+        <label><input type="checkbox" value="research>reviews"> Reviews waits for Research</label>
+        <label><input type="checkbox" value="research>prices"> Prices waits for Research</label>
+        <label><input type="checkbox" value="reviews>report" checked> Report waits for Reviews</label>
+        <label><input type="checkbox" value="prices>report" checked> Report waits for Prices</label>
+      </fieldset>
+      <div class="timetable" id="t-table"></div>
+      <p class="total" id="t-total" aria-live="polite"></p>
+      <p class="small">The times are made up for this example.</p>
+    </div>
+  </article>
+
+  <article class="exhibit">
+    <div class="about">
+      <h3>Rehearse on the real tracks</h3>
+      <p>A simulation uses the same rules, step order and saving code as a real run. It replaces the models, tool functions and database. <strong>You can see which calls would ask you or be blocked</strong> before anything real happens.</p>
+      <p>A rehearsal tries each agent's tools with example values (up to 15 per agent). It can't tell you what a model will choose, how good its work will be, or whether your tools work.</p>
+      <p><a href="https://github.com/rupakc/autobot-flow/blob/main/src/autobot_flow/app/simulate.py">See the simulation code</a></p>
+    </div>
+    <div class="try" id="sim-demo">
+      <div class="switch" role="group" aria-label="Type of run">
+        <button type="button" data-mode="simulate" aria-pressed="true">Rehearsal</button>
+        <button type="button" data-mode="run" aria-pressed="false">Real run</button>
+      </div>
+      <ul class="parts" id="s-parts" aria-live="polite"></ul>
+    </div>
+  </article>
+
+  <article class="exhibit flip">
+    <div class="about">
+      <h3>One language for every model</h3>
+      <p>Agents use tools, ask questions and finish their work with the same three JSON messages, whichever model you choose. <strong>You can mix models in one workflow</strong> and use different ones for planning, working and reviewing.</p>
+      <p><a href="https://github.com/rupakc/autobot-flow/blob/main/docs/models.md">See how each model was tested</a></p>
+    </div>
+    <div class="try" id="model-demo">
+      <div class="fields three">
+        <label>Planner<select data-role="planner"></select></label>
+        <label>Workers<select data-role="default"></select></label>
+        <label>Reviewer<select data-role="reviewer"></select></label>
+      </div>
+      <pre><code id="m-config"></code></pre>
+      <p class="small" id="m-note" aria-live="polite"></p>
+    </div>
+  </article>
+</section>
+
+<section id="compare" class="compare" aria-labelledby="compare-title">
+  <div class="intro">
+    <h2 id="compare-title">How autobot-flow compares</h2>
+    <p>On the official pages we read, we didn't find another tool that combines all four of these: an editable plan made from your goal, a full rehearsal without calling models or tools, rules that ask you by default, and no automatic repeats when a change's result is unknown. That doesn't prove there isn't one. Some of these tools already have one or more of these features, and <strong>many do things autobot-flow can't do yet</strong>.</p>
+  </div>
+  <div class="picker" id="k-picker" role="group" aria-label="Choose a tool to compare"></div>
+  <div id="k-result" aria-live="polite"></div>
+  <p class="note">We read the official pages on <span id="k-date">1 December 2026</span>. We didn't test the other tools ourselves. "Not found" means we didn't find it on the pages we read, not that it doesn't exist. <a href="https://github.com/rupakc/autobot-flow/wiki/Comparison">See the full comparison</a> or <a href="https://github.com/rupakc/autobot-flow/issues">suggest a correction</a>.</p>
+</section>
+
+<section class="today" aria-labelledby="today-title">
+  <h2 id="today-title">What's ready today</h2>
+  <div class="split">
+    <div>
+      <h3>Available in 0.2.0</h3>
+      <p>Planning, rehearsal, parallel runs, pause and resume, autonomy rules, usage limits and AI review. You can use it from the command line or Python, with your own Python functions as tools.</p>
+    </div>
+    <div>
+      <h3>Not available yet</h3>
+      <p>MCP, document search (RAG), adapters for other agent frameworks, a sandbox, cloud deployment and automatic improvement from evals. These are planned.</p>
+    </div>
+    <div>
+      <h3>Tested so far</h3>
+      <p>Only Claude Code has been tested with the real service. The other model connections have been tested with fake servers or commands. Your tools run with your own permissions, not in a sandbox.</p>
+    </div>
+  </div>
+</section>
+
+<section id="start" class="start" aria-labelledby="start-title">
+  <div class="intro">
+    <h2 id="start-title">Run your first workflow</h2>
+    <p>You need Python 3.11 or newer. The rehearsal is free and doesn't need a model. To do a real run, set up a supported model first. This example uses Claude Code.</p>
+  </div>
+  <div class="code-block">
+    <pre><code id="install-code">pip install https://github.com/rupakc/autobot-flow/releases/download/v0.2.0/autobot_flow-0.2.0-py3-none-any.whl
+mkdir demo
+cd demo
+autobot-flow init --model claude-code:sonnet
+autobot-flow simulate
+autobot-flow run</code></pre>
+    <button type="button" class="button" data-copy="install-code">Copy commands</button>
+  </div>
+  <p><code>simulate</code> doesn't call any models. <code>run</code> uses your Claude Code account. To use a different model, run <code>autobot-flow doctor</code> to see which ones are ready.</p>
+</section>
+</main>
+
+<footer>
+  <p>autobot-flow is open source under the MIT license. Made by Rupak Chakraborty.</p>
+  <p><a href="docs.html">Docs</a> <a href="https://github.com/rupakc/autobot-flow/wiki">Wiki</a> <a href="https://github.com/rupakc/autobot-flow/releases">Releases</a> <a href="https://github.com/rupakc/autobot-flow/issues">Report a problem</a></p>
+</footer>
+</body>
+</html>
