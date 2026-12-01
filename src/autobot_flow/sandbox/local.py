@@ -225,7 +225,7 @@ class LocalBackend:
             _run_taskkill(proc.pid)
         if hasattr(os, "killpg"):  # pragma: no branch - every POSIX host has it
             with contextlib.suppress(OSError):
-                os.killpg(proc.pid, signal.SIGKILL)
+                os.killpg(proc.pid, getattr(signal, "SIGKILL", signal.SIGTERM))
         with contextlib.suppress(ProcessLookupError):
             proc.kill()
 
