@@ -48,6 +48,7 @@ def test_stdio_and_http_servers_load(tmp_path):
         {"url": "https://x.example/mcp", "env_from": ["A"]},
         {"command": ["a"], "env_from": ["not a name"]},
         {"url": "https://x.example/mcp", "headers_from": {"bad header": "A"}},
+        {"url": "https://x.example/mcp", "headers_from": {"X": "not a name"}},
         {"command": ["a"], "timeout": 0},
         {"command": ["a"], "timeout": 4000},
         {"command": ["a"], "expose": []},
@@ -87,9 +88,11 @@ def test_bad_url_forms_are_rejected_without_leaking():
         "https://x.example:99999/mcp",
         "https://x y/mcp",
     ):
-        with pytest.raises(Exception) as caught:
+        with pytest.raises(ValidationError) as caught:
             WorkflowConfig.model_validate(cfg(s={"url": url}))
-        assert "x.example" not in str(caught.value).replace("input_value", "")
+        text = str(caught.value) + repr(caught.value.errors(include_input=False, include_url=False))
+        for leaked in (url, url.removeprefix("https://"), "x.example", "u:p", "x y", "99999"):
+            assert leaked not in text
 
 
 def test_integer_timeout_is_accepted():
