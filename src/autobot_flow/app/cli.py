@@ -3,21 +3,27 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from contextlib import AbstractAsyncContextManager
 from pathlib import Path
 from typing import Any
 
 from pydantic_core import to_jsonable_python
 
 from autobot_flow import __version__
+from autobot_flow.actions import mcp as mcp_actions
 from autobot_flow.adapters.base import ModelError
+from autobot_flow.adapters.mcp_base import Connector, McpConnection
 from autobot_flow.adapters.registry import available
 from autobot_flow.app.runner import Event, RunResult
 from autobot_flow.app.starter import write_starter
 from autobot_flow.app.workflow import Workflow
+from autobot_flow.spec.config import load_config
 from autobot_flow.spec.flow import FlowPlan
+from autobot_flow.spec.mcp import McpServer, McpServerPin, transport_digest
 from autobot_flow.spec.values import FlowError
 from autobot_flow.store.runs import Item
 
@@ -154,6 +160,23 @@ def _parser() -> argparse.ArgumentParser:
         if name == "answer":
             command.add_argument("text")
     add("doctor", "Show which models are ready to use", config=False)
+    mcp = commands.add_parser("mcp", help="Pin and list MCP tool servers")
+    mcp_commands = mcp.add_subparsers(dest="mcp_command", required=True)
+    for name, text in (
+        (
+            "pin",
+            "Starts the configured MCP commands and only lists their tools; "
+            "it never calls a tool. Saves the tools to the lock file.",
+        ),
+        ("list", "Show the pinned tools and which ones the workflow exposes (never connects)"),
+    ):
+        sub = mcp_commands.add_parser(name, help=text.split(";")[0], description=text)
+        sub.add_argument("--json", action="store_true", help="print JSON to stdout")
+        sub.add_argument("-c", "--config", default="autobot.yaml", help="the workflow file")
+        if name == "pin":
+            sub.add_argument(
+                "--server", action="append", default=[], metavar="NAME", help="only this server"
+            )
     return parser
 
 
@@ -200,16 +223,128 @@ def _inputs(args: argparse.Namespace) -> dict[str, Any]:
     return values
 
 
+def _sdk_connector(
+    server: McpServer, environ: Mapping[str, str]
+) -> AbstractAsyncContextManager[McpConnection]:
+    """The real connector; the SDK adapter is imported only when a command connects."""
+    from autobot_flow.adapters.mcp_sdk import connect
+
+    return connect(server, environ)
+
+
+def _connector() -> Connector:
+    return _sdk_connector
+
+
+def _describe_tool(name: str, server: McpServer, tool_name: str, description: str) -> str:
+    effect, risk = mcp_actions.tool_authority(server, tool_name)
+    text = " ".join(mcp_actions.printable(description).split())[:200]
+    return f"  mcp.{name}.{tool_name}  {effect}/{risk}  {text}"
+
+
+def _changes(old: McpServerPin | None, new: McpServerPin) -> dict[str, list[str]]:
+    before = {tool.name: tool.digest for tool in old.tools} if old else {}
+    after = {tool.name: tool.digest for tool in new.tools}
+    return {
+        "added": sorted(set(after) - set(before)),
+        "removed": sorted(set(before) - set(after)),
+        "changed": sorted(n for n in set(after) & set(before) if after[n] != before[n]),
+    }
+
+
+def _mcp_pin(args: argparse.Namespace) -> int:
+    path = Path(args.config)
+    config = load_config(path)
+    lock = path.resolve().parent / mcp_actions.LOCK_NAME
+    old = mcp_actions.load_catalog(lock)
+    root = path.resolve().parent
+    new, problems = asyncio.run(
+        mcp_actions.pin_servers(config, old, _connector(), root=root, names=args.server)
+    )
+    mcp_actions.save_catalog(lock, new)
+    report: dict[str, Any] = {}
+    for name in sorted(config.mcp):
+        pin = new.servers.get(name)
+        before = old.servers.get(name)
+        if pin is None or pin is before:
+            continue
+        server = config.mcp[name]
+        report[name] = {
+            "tools": [
+                {
+                    "name": tool.name,
+                    "effect": mcp_actions.tool_authority(server, tool.name)[0],
+                    "risk": mcp_actions.tool_authority(server, tool.name)[1],
+                    "description": " ".join(mcp_actions.printable(tool.description).split())[:200],
+                }
+                for tool in pin.tools
+            ],
+            **_changes(before, pin),
+        }
+    if args.json:
+        _json({"servers": report, "problems": problems, "lock": str(lock)})
+    else:
+        for name, entry in report.items():
+            print(f"{name}: {len(entry['tools'])} tool(s)")
+            for tool in new.servers[name].tools:
+                print(_describe_tool(name, config.mcp[name], tool.name, tool.description))
+            for label in ("added", "removed", "changed"):
+                if entry[label]:
+                    print(f"  {label}: {', '.join(entry[label])}")
+        for problem in problems:
+            _say(f"Problem: {problem}")
+        _say(f"Saved {lock.name}.")
+    return FAILED if problems else OK
+
+
+def _mcp_list(args: argparse.Namespace) -> int:
+    path = Path(args.config)
+    config = load_config(path)
+    catalog = mcp_actions.load_catalog(path.resolve().parent / mcp_actions.LOCK_NAME)
+    out: dict[str, Any] = {}
+    for name, server in sorted(config.mcp.items()):
+        pin = catalog.servers.get(name)
+        if pin is None:
+            status = "not pinned"
+        elif pin.transport != transport_digest(server):
+            status = "changed since pinned"
+        else:
+            status = "pinned"
+        tools = [
+            {"name": tool.name, "exposed": mcp_actions.is_exposed(server, tool.name)}
+            for tool in (pin.tools if pin else [])
+        ]
+        out[name] = {"status": status, "tools": tools}
+    if args.json:
+        _json(out)
+    else:
+        for name, entry in out.items():
+            print(f"{name}: {entry['status']}")
+            for tool in entry["tools"]:
+                print(f"  {'exposed' if tool['exposed'] else 'hidden '}  {tool['name']}")
+    return OK
+
+
+def _mcp_ready() -> tuple[bool, str]:
+    from autobot_flow.adapters.mcp_sdk import sdk_status
+
+    return sdk_status()
+
+
 def _run_command(args: argparse.Namespace) -> int:
     if args.command == "doctor":
         providers = available()
+        ready, hint = _mcp_ready()
         if args.json:
-            _json(providers)
+            _json([*providers, {"name": "mcp", "kind": "extra", "ready": ready, "hint": hint}])
         else:
             for provider in providers:
                 mark = "ready  " if provider.ready else "not set"
                 print(f"{mark}  {provider.name}: {provider.hint}")
+            print(f"mcp: {hint}")
         return OK
+    if args.command == "mcp":
+        return _mcp_pin(args) if args.mcp_command == "pin" else _mcp_list(args)
     if args.command == "init":
         folder = Path(args.folder)
         paths = write_starter(folder, args.model)

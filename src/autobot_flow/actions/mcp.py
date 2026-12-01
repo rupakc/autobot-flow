@@ -8,7 +8,7 @@ import json
 import os
 import tempfile
 import unicodedata
-from collections.abc import Callable, Coroutine, Mapping
+from collections.abc import Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -46,8 +46,12 @@ __all__ = [
     "build_tools",
     "check_pinned",
     "exposed_digest",
+    "is_exposed",
     "load_catalog",
+    "pin_servers",
+    "printable",
     "save_catalog",
+    "tool_authority",
 ]
 
 LOCK_NAME = "autobot.mcp.lock.json"
@@ -156,6 +160,21 @@ def _facts(server: McpServer, tool_name: str) -> tuple[Effect, Risk]:
     effect: Effect = "change" if not effects or "change" in effects else "read"
     risk: Risk = "high" if not risks or "high" in risks else "low"
     return effect, risk
+
+
+def tool_authority(server: McpServer, tool_name: str) -> tuple[Effect, Risk]:
+    """The effect and risk the config gives a tool."""
+    return _facts(server, tool_name)
+
+
+def is_exposed(server: McpServer, tool_name: str) -> bool:
+    """Whether the server's ``expose`` patterns include the tool."""
+    return any(fnmatchcase(tool_name, pattern) for pattern in server.expose)
+
+
+def printable(text: str) -> str:
+    """Text safe to print: control and format characters removed."""
+    return _strip_control(text)
 
 
 def _forwarder(
@@ -509,3 +528,85 @@ def _shape(result: RawResult, scrub: _Scrub) -> dict[str, JsonValue]:
     if result.structured is not None:
         out["structured"] = _scrub_json(result.structured, scrub)
     return out
+
+
+# --- pinning ----------------------------------------------------------------------------------
+
+
+async def _list_one(
+    name: str, server: McpServer, connector: Connector, root: Path, environ: Mapping[str, str]
+) -> tuple[McpServerPin | None, list[str]]:
+    """Connect to one server and list its tools. Returns no pin when the server can't be listed."""
+    secrets: list[str] = []
+    for var in [*server.env_from, *server.headers_from.values()]:
+        if var not in environ:
+            return None, [f"{name}: needs the environment variable '{var}', which is not set"]
+        secrets.append(environ[var])
+    scrub = _scrubber(secrets)
+    where = (
+        server if server.cwd is None else server.model_copy(update={"cwd": str(root / server.cwd)})
+    )
+    try:
+        async with connector(where, dict(environ)) as conn:
+            raw = await conn.list_tools()
+    except Exception as exc:
+        return None, [f"{name}: could not list the tools ({_describe(exc, scrub)})"]
+    problems: list[str] = []
+    tools: dict[str, McpToolDef] = {}
+    seen: set[str] = set()
+    for item in sorted(raw, key=lambda tool: tool.name):
+        if item.name in seen:
+            problems.append(f"{name}: the tool '{item.name}' is offered twice; left out")
+            tools.pop(item.name, None)
+            continue
+        seen.add(item.name)
+        bad = check_schema(item.input_schema)
+        if bad:
+            detail = "; ".join(p.message for p in bad[:3])
+            problems.append(f"{name}: the tool '{item.name}' has an unsupported schema ({detail})")
+            continue
+        tools[item.name] = McpToolDef(
+            name=item.name,
+            description=item.description,
+            input_schema=item.input_schema,
+            annotations=item.annotations,
+            digest=tool_digest(item.name, item.description, item.input_schema),
+        )
+    pin = McpServerPin(
+        transport=transport_digest(server), tools=[tools[key] for key in sorted(tools)]
+    )
+    return pin, [scrub(text) for text in problems]
+
+
+async def pin_servers(
+    config: WorkflowConfig,
+    existing: McpCatalog,
+    connector: Connector,
+    *,
+    root: Path,
+    names: Sequence[str] = (),
+    environ: Mapping[str, str] | None = None,
+) -> tuple[McpCatalog, list[str]]:
+    """List the tools of the selected servers and pin them. Never calls a tool.
+
+    A server that can't be listed keeps its old pin and is reported; so does a tool whose schema
+    is unsupported or whose name is offered twice (it is left out of the pin).
+    """
+    unknown = [name for name in names if name not in config.mcp]
+    if unknown:
+        raise FlowError(
+            [
+                Problem("E_MCP_SERVER", f"mcp.{name}", f"no MCP server named '{name}'")
+                for name in unknown
+            ]
+        )
+    env = dict(environ if environ is not None else os.environ)
+    selected = set(names) if names else set(config.mcp)
+    servers = dict(existing.servers)
+    problems: list[str] = []
+    for name in sorted(selected):
+        pin, found = await _list_one(name, config.mcp[name], connector, root, env)
+        problems.extend(found)
+        if pin is not None:
+            servers[name] = pin
+    return McpCatalog(servers=servers), problems
