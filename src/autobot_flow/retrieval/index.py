@@ -11,6 +11,7 @@ from typing import Any
 
 from pydantic import JsonValue
 
+from autobot_flow.retrieval.dense import VectorStore
 from autobot_flow.retrieval.lexical import LexicalIndex
 from autobot_flow.retrieval.types import Chunk, RetrievalError
 
@@ -19,6 +20,7 @@ __all__ = ["INDEX_VERSION", "MAX_INDEX_BYTES", "IndexData", "read_index", "write
 INDEX_VERSION = 1
 MAX_INDEX_BYTES = 200 * 1024 * 1024
 INDEX_FILE = "index.json"
+VECTORS_FILE = "vectors.f32"
 
 
 @dataclass
@@ -28,7 +30,7 @@ class IndexData:
     source: str
     chunks: list[Chunk]
     lexical: LexicalIndex | None
-    vectors: Any = None
+    vectors: VectorStore | None = None
     embedder: str | None = None
     skipped: list[str] = field(default_factory=list)
 
@@ -68,13 +70,20 @@ def write_index(directory: Path, data: IndexData, *, workspace: Path) -> tuple[s
         "lexical": None if data.lexical is None else data.lexical.to_json(),
         "embedder": data.embedder,
         "skipped": list(data.skipped),
+        "dimensions": None if data.vectors is None else data.vectors.dimensions,
+        "vectors_sha256": None,
     }
+    vectors = b"" if data.vectors is None else data.vectors.to_bytes()
+    if data.vectors is not None:
+        document["vectors_sha256"] = hashlib.sha256(vectors).hexdigest()
     raw = json.dumps(document, ensure_ascii=False, sort_keys=True).encode("utf-8")
-    if len(raw) > MAX_INDEX_BYTES:
+    if len(raw) + len(vectors) > MAX_INDEX_BYTES:
         raise RetrievalError("the index is too large")
     directory.mkdir(parents=True, exist_ok=True)
+    if data.vectors is not None:
+        _write(directory / VECTORS_FILE, vectors)
     _write(directory / INDEX_FILE, raw)
-    return hashlib.sha256(raw).hexdigest(), len(raw)
+    return hashlib.sha256(raw).hexdigest(), len(raw) + len(vectors)
 
 
 def _line(value: object) -> bool:
@@ -135,11 +144,30 @@ def read_index(directory: Path, expected_sha256: str, *, workspace: Path) -> Ind
     ):
         raise RetrievalError("the index has bad fields")
     lexical = document.get("lexical")
+    chunks = _chunks(document.get("chunks"))
+    vectors = _vectors(directory, document, len(chunks))
     return IndexData(
         source,
-        _chunks(document.get("chunks")),
+        chunks,
         None if lexical is None else LexicalIndex.from_json(lexical),
-        None,
+        vectors,
         embedder,
         skipped,
     )
+
+
+def _vectors(directory: Path, document: dict[str, Any], chunks: int) -> VectorStore | None:
+    digest = document.get("vectors_sha256")
+    dimensions = document.get("dimensions")
+    if digest is None:
+        return None
+    if (
+        not isinstance(digest, str)
+        or not isinstance(dimensions, int)
+        or isinstance(dimensions, bool)
+    ):
+        raise RetrievalError("the index has bad vector fields")
+    store = VectorStore.from_bytes(_read_checked(directory / VECTORS_FILE, digest), dimensions)
+    if store.count != chunks:
+        raise RetrievalError("the vector file doesn't match the chunks")
+    return store

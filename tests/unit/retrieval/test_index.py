@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from autobot_flow.retrieval import index as ix
+from autobot_flow.retrieval.dense import VectorStore
 from autobot_flow.retrieval.index import IndexData, read_index, write_index
 from autobot_flow.retrieval.lexical import LexicalIndex
 from autobot_flow.retrieval.types import Chunk, RetrievalError
@@ -120,3 +121,52 @@ def test_bad_contents_are_errors(tmp_path: Path) -> None:
     digest = rewrite(d, lambda raw: raw.update(lexical=None, embedder="hashing"))
     back = read_index(d, digest, workspace=ws)
     assert back.lexical is None and back.embedder == "hashing"
+
+
+def vector_data() -> IndexData:
+    return IndexData(
+        "handbook",
+        CH,
+        LexicalIndex.build(CH),
+        VectorStore.from_vectors([[1, 0]], 2),
+        "hashing",
+    )
+
+
+def test_vectors_round_trip_and_are_checked(tmp_path: Path) -> None:
+    ws = tmp_path / "run"
+    d = ws / "k"
+    digest, size = write_index(d, vector_data(), workspace=ws)
+    assert size > (d / "index.json").stat().st_size
+    back = read_index(d, digest, workspace=ws)
+    assert back.vectors is not None and back.vectors.count == 1 and back.embedder == "hashing"
+    raw = bytearray((d / "vectors.f32").read_bytes())
+    raw[0] ^= 1
+    (d / "vectors.f32").write_bytes(bytes(raw))
+    with pytest.raises(RetrievalError, match="changed"):
+        read_index(d, digest, workspace=ws)
+    (d / "vectors.f32").unlink()
+    with pytest.raises(RetrievalError, match="missing"):
+        read_index(d, digest, workspace=ws)
+
+
+def test_vector_fields_must_be_consistent(tmp_path: Path) -> None:
+    ws = tmp_path / "run"
+    d = ws / "k"
+    for change in (
+        lambda raw: raw.update(dimensions="2"),
+        lambda raw: raw.update(vectors_sha256=5),
+        lambda raw: raw.update(chunks=[*raw["chunks"], raw["chunks"][0]]),
+    ):
+        write_index(d, vector_data(), workspace=ws)
+        with pytest.raises(RetrievalError):
+            read_index(d, rewrite(d, change), workspace=ws)
+
+
+def test_total_size_counts_the_vectors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ws = tmp_path / "run"
+    _, size = write_index(ws / "a", vector_data(), workspace=ws)
+    monkeypatch.setattr(ix, "MAX_INDEX_BYTES", size - 1)
+    with pytest.raises(RetrievalError, match="too large"):
+        write_index(ws / "b", vector_data(), workspace=ws)
+    assert not (ws / "b").exists()
