@@ -90,6 +90,7 @@ def build(
     def run_tests(target: str) -> None:
         """Run the tests."""
 
+    config.setdefault("sandbox", {"default": "w", "profiles": {"w": {"on_unenforced": "warn"}}})
     settings = WorkflowConfig.model_validate({"goal": "Test", **config})
     workflow = Workflow(
         settings, root=tmp_path, tools=[run_tests], models={"default": model}, sandbox=sandbox
