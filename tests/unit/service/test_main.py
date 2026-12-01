@@ -13,30 +13,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from plan_support import write_plan
-from service_support import Script, final, wait_until
+from serve_support import OPERATOR, TOKEN, Models, Running, call, make_project, start
+from service_support import final, wait_until
 
 from autobot_flow.app import cli, workflow
 from autobot_flow.app.workflow import Workflow
 from autobot_flow.service import main as service_main
 from autobot_flow.service.lock import StateLock
-from autobot_flow.spec.config import load_config
-
-TOKEN = "t" * 24
-OPERATOR = "p" * 24
-TOOLS = "from autobot_flow import tool\n\n\n@tool\ndef send() -> str:\n    return 'sent'\n"
-
-
-class Models:
-    """Replaces model creation so no provider is ever contacted."""
-
-    def __init__(self) -> None:
-        self.script = Script([])
-        self.created = 0
-
-    def __call__(self, spec: Any) -> Script:
-        self.created += 1
-        return self.script
 
 
 @pytest.fixture
@@ -52,19 +35,6 @@ def models(monkeypatch: pytest.MonkeyPatch) -> Models:
     ):
         monkeypatch.delenv(name, raising=False)
     return made
-
-
-def make_project(root: Path, extra: str = "", plan: bool = True) -> Path:
-    root.mkdir(parents=True, exist_ok=True)
-    (root / "tools.py").write_text(TOOLS, encoding="utf-8")
-    path = root / "autobot.yaml"
-    path.write_text(
-        "goal: Say hello\nmodels: {default: fake:x}\ntools: [tools.py]\n" + extra,
-        encoding="utf-8",
-    )
-    if plan:
-        write_plan(load_config(path), root, ["send"])
-    return path
 
 
 @pytest.fixture
@@ -154,56 +124,31 @@ def test_bad_numbers_are_exit_2(
 
 @pytest.fixture
 def running(project: Path) -> Iterator[Any]:
-    """Start the service on a loopback port in a thread; yield helpers."""
-    started: list[Any] = []
+    """Start the service on a loopback port in a thread; yield a starter."""
+    started: list[Running] = []
 
-    def go(*more: str, env: dict[str, str] | None = None) -> Any:
-        stop = threading.Event()
-        ready = threading.Event()
-        ports: list[int] = []
-        codes: list[int] = []
-        args = args_for(project, "--port", "0", *more)
-        flow = Workflow.from_file(project, state_dir=service_main.state_dir_option(args, {}))
-        merged = {"AUTOBOT_FLOW_SERVICE_TOKEN": TOKEN, **(env or {})}
-
-        def on_ready(host: str, port: int) -> None:
-            ports.append(port)
-            ready.set()
-
-        def work() -> None:
-            codes.append(service_main.serve_command(args, flow, merged, stop, on_ready))
-
-        thread = threading.Thread(target=work)
-        thread.start()
-        started.append((stop, thread))
-        assert ready.wait(10), "the service did not start"
-        return f"http://127.0.0.1:{ports[0]}", flow, stop, thread, codes
+    def go(*more: str, env: dict[str, str] | None = None) -> Running:
+        service = start(project, *more, env=env)
+        started.append(service)
+        return service
 
     yield go
-    for stop, thread in started:
-        stop.set()
-        thread.join(10)
-
-
-def call(url: str, token: str | None, body: Any = None) -> tuple[int, Any]:
-    headers = {"Authorization": f"Bearer {token}"} if token else {}
-    data = None
-    if body is not None:
-        data = json.dumps(body).encode()
-        headers["Content-Type"] = "application/json"
-    request = urllib.request.Request(url, data=data, headers=headers)
-    try:
-        with urllib.request.urlopen(request, timeout=5) as reply:
-            return reply.status, json.loads(reply.read())
-    except urllib.error.HTTPError as exc:
-        return exc.code, json.loads(exc.read())
+    for service in started:
+        service.shut_down()
 
 
 def test_serve_runs_a_submitted_run_and_stops_cleanly(
     project: Path, running: Any, models: Models
 ) -> None:
     models.script.replies = [final("done")]
-    base, flow, stop, thread, codes = running("--workers", "1")
+    service = running("--workers", "1")
+    base, flow, stop, thread, codes = (
+        service.base,
+        service.flow,
+        service.stop,
+        service.thread,
+        service.codes,
+    )
     status, reply = call(base + "/v1/runs", TOKEN, {"inputs": {}})
     assert status == 202
     wait_until(lambda: flow.runs()[0].status == "completed")
@@ -224,7 +169,7 @@ def test_serve_runs_a_submitted_run_and_stops_cleanly(
 def test_second_service_on_the_same_state_dir_exits_2(
     project: Path, running: Any, capsys: Any
 ) -> None:
-    _, flow, *_ = running()
+    flow = running().flow
     args = args_for(project, "--port", "0")
     assert service_main.serve_command(args, flow, {"AUTOBOT_FLOW_SERVICE_TOKEN": TOKEN}) == 2
     assert "another autobot-flow service" in capsys.readouterr().err
@@ -234,7 +179,7 @@ def test_no_auth_serves_on_loopback_and_warns(
     running: Any, caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level("INFO", logger="autobot_flow.service")
-    base, *_ = running("--no-auth", env={"AUTOBOT_FLOW_SERVICE_TOKEN": ""})
+    base = running("--no-auth", env={"AUTOBOT_FLOW_SERVICE_TOKEN": ""}).base
     assert call(base + "/v1/info", None)[0] == 200
     assert "--no-auth" in caplog.text
 
@@ -268,7 +213,7 @@ def test_cli_run_and_resume_refuse_while_the_service_lock_is_held(
 
 
 def test_cli_allows_approve_while_the_service_runs(project: Path, running: Any) -> None:
-    _, flow, *_ = running()
+    flow = running().flow
     run, _ = flow.create_run()
     item = flow.store.item(run, "one", 0, "approval", "Allow x?")
     assert cli.main(["approve", item.id, "-c", str(project)]) == 0
@@ -296,7 +241,7 @@ def test_env_supplies_host_port_and_state_dir(
 
 
 def test_probe_ok_and_down(running: Any, capsys: Any) -> None:
-    base, *_ = running()
+    base = running().base
     assert cli.main(["serve", "--probe", base]) == 0
     assert capsys.readouterr().out == "ok\n"
     with socket.socket() as free:

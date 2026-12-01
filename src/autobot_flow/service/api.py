@@ -28,6 +28,7 @@ __all__ = ["ROUTES", "Api", "Request", "Response"]
 
 log = logging.getLogger("autobot_flow.service")
 
+_FIELD = re.compile(r"[a-z_]{1,30}")
 _KEY = re.compile(r"[A-Za-z0-9._-]{1,64}")
 _ID = r"[A-Za-z0-9]{1,32}"
 _JSON = "application/json"
@@ -156,11 +157,10 @@ class Api:
             raise _Reply(400, "bad_request", "the body must be a JSON object")
         for name in body:
             if name not in allowed:
-                shown = json.dumps(name[:40])
+                # Name the field only when it looks like a plain field name; never echo odd text.
+                shown = f"field {name!r}" if _FIELD.fullmatch(name) else "field"
                 raise _Reply(
-                    400,
-                    "bad_request",
-                    f"unknown field {shown}; allowed: " + ", ".join(sorted(allowed)),
+                    400, "bad_request", f"unknown {shown}; allowed: " + ", ".join(sorted(allowed))
                 )
         return body
 
