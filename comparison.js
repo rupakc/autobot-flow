@@ -39,7 +39,7 @@ globalThis.AUTOBOT_COMPARISON = {
       rehearse: ["Not found on the pages we read. We didn't read its testing docs.", ["https://learn.microsoft.com/en-us/agent-framework/workflows/"]],
       approve: ["Each tool can require approval. Local MCP tools can be set by name, with a default for the rest.", ["https://learn.microsoft.com/en-us/agent-framework/agents/tools/tool-approval"]],
       recover: ["Checkpoints save the whole workflow's state after each round of work (a 'superstep'). The checkpoint page doesn't say what happens to changes made after the last one.", ["https://learn.microsoft.com/en-us/agent-framework/workflows/checkpoints"]],
-      stronger: "Many model providers, MCP, built-in monitoring and Microsoft Foundry hosting.",
+      stronger: "Many model providers, built-in monitoring and Microsoft Foundry hosting.",
       strongerLinks: ["https://learn.microsoft.com/en-us/agent-framework/overview/", "https://learn.microsoft.com/en-us/agent-framework/concepts/harness", "https://learn.microsoft.com/en-us/agent-framework/integrations/by-component/model-providers/"],
     },
     {
@@ -48,8 +48,8 @@ globalThis.AUTOBOT_COMPARISON = {
       rehearse: ["Its test tools call no model APIs, but still run your tools unless you replace them. We didn't find a whole-workflow rehearsal.", ["https://openai.github.io/openai-agents-python/testing/"]],
       approve: ["Each tool can always need approval, or a function can decide for each call. Local MCP tools can have their own settings.", ["https://openai.github.io/openai-agents-python/human_in_the_loop/", "https://openai.github.io/openai-agents-python/mcp/"]],
       recover: ["The docs say approval doesn't guarantee that a call runs exactly once. They tell your app to record unknown results and avoid repeating those calls automatically.", ["https://openai.github.io/openai-agents-python/human_in_the_loop/"]],
-      stronger: "MCP, and tracing that's on by default and works with many monitoring tools.",
-      strongerLinks: ["https://openai.github.io/openai-agents-python/mcp/", "https://openai.github.io/openai-agents-python/tracing/"],
+      stronger: "Tracing that's on by default and works with many monitoring tools.",
+      strongerLinks: ["https://openai.github.io/openai-agents-python/tracing/"],
     },
     {
       name: "Google ADK", version: "ADK 2.0 docs",
