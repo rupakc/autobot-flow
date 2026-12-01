@@ -8,7 +8,9 @@ from typing import Any
 
 import pytest
 
+from autobot_flow.actions.context import ToolContext
 from autobot_flow.spec.knowledge import KnowledgeSource
+from autobot_flow.store.runs import RunStore
 
 REFUNDS = (
     "# Refunds\n\nCustomers may request a refund within 30 days of purchase.\n\n"
@@ -35,3 +37,60 @@ def docs(tmp_path: Path) -> tuple[Path, MakeSource]:
         return KnowledgeSource.model_validate({"name": "handbook", "path": "kb", **kw})
 
     return tmp_path, make
+
+
+Ctx = tuple[Path, KnowledgeSource, ToolContext, list[str]]
+REMOTE = {
+    "provider": "openai-compatible",
+    "model": "m",
+    "base_url": "https://e.example/v1",
+    "allow_remote": True,
+}
+
+
+def _context(tmp_path: Path, make: MakeSource, monkeypatch: pytest.MonkeyPatch, **kw: Any) -> Ctx:
+    """A real run store, a source over the handbook, and a log of record-then-write calls."""
+    import autobot_flow.actions.knowledge as knowledge
+
+    store = RunStore(tmp_path / ".autobot-flow" / "runs.db")
+    run = store.create("{}", "{}", {}, ["one"])
+    calls: list[str] = []
+    for name in ("start_index", "finish_index"):
+        original = getattr(RunStore, name)
+
+        def wrapper(self: RunStore, *a: Any, _o: Any = original, _n: str = name, **k: Any) -> Any:
+            calls.append(_n)
+            return _o(self, *a, **k)
+
+        monkeypatch.setattr(RunStore, name, wrapper)
+    real_write = knowledge.write_index
+
+    def write(*a: Any, **k: Any) -> Any:
+        calls.append("write_index")
+        return real_write(*a, **k)
+
+    monkeypatch.setattr(knowledge, "write_index", write)
+    context = ToolContext(run, "one", store.workspace(run), store)
+    return tmp_path, make(**kw), context, calls
+
+
+@pytest.fixture
+def docs_ctx(docs: tuple[Path, MakeSource], monkeypatch: pytest.MonkeyPatch) -> Ctx:
+    return _context(docs[0], docs[1], monkeypatch)
+
+
+@pytest.fixture
+def docs_ctx_dense(docs: tuple[Path, MakeSource], monkeypatch: pytest.MonkeyPatch) -> Ctx:
+    embedder = {"provider": "hashing", "dimensions": 32}
+    return _context(docs[0], docs[1], monkeypatch, retriever="dense", embedder=embedder)
+
+
+@pytest.fixture
+def docs_ctx_hybrid(docs: tuple[Path, MakeSource], monkeypatch: pytest.MonkeyPatch) -> Ctx:
+    embedder = {"provider": "hashing", "dimensions": 32}
+    return _context(docs[0], docs[1], monkeypatch, retriever="hybrid", embedder=embedder)
+
+
+@pytest.fixture
+def docs_ctx_remote(docs: tuple[Path, MakeSource], monkeypatch: pytest.MonkeyPatch) -> Ctx:
+    return _context(docs[0], docs[1], monkeypatch, retriever="dense", embedder=REMOTE)
