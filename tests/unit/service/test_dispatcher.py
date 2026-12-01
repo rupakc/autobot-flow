@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import threading
 from pathlib import Path
@@ -238,14 +239,15 @@ def test_stop_reports_false_when_a_drive_outlives_the_deadline(tmp_path: Path) -
 def test_workers_do_not_exceed_the_limit(tmp_path: Path) -> None:
     lock = threading.Lock()
     state = {"now": 0, "max": 0}
-    release = threading.Event()
+    barrier = threading.Barrier(2, timeout=30)
 
     @tool
     def send(text: str) -> None:
         with lock:
             state["now"] += 1
             state["max"] = max(state["max"], state["now"])
-        release.wait(0.2)
+        with contextlib.suppress(threading.BrokenBarrierError):
+            barrier.wait()  # both workers provably in send at once; resets for the next pair
         with lock:
             state["now"] -= 1
 
