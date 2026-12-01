@@ -61,6 +61,8 @@ class _Stub:
         self.call_error: BaseException | None = None
         self.call_delay: float = 0
         self.call_kwargs: dict[str, Any] = {}
+        self.exit_error: BaseException | None = None
+        self.http_close_error: BaseException | None = None
 
 
 @pytest.fixture
@@ -78,7 +80,8 @@ def stub(monkeypatch: pytest.MonkeyPatch) -> _Stub:
             return self
 
         async def __aexit__(self, *exc: object) -> None:
-            return None
+            if state.exit_error is not None:
+                raise state.exit_error
 
         async def list_tools(self, *, cursor: str | None = None) -> Any:
             state.cursors.append(cursor)
@@ -99,6 +102,8 @@ def stub(monkeypatch: pytest.MonkeyPatch) -> _Stub:
 
         async def aclose(self) -> None:
             state.http_client_closed = True
+            if state.http_close_error is not None:
+                raise state.http_close_error
 
     def streamable_http_client(url: str, http_client: Any = None) -> str:
         return url
@@ -290,3 +295,38 @@ async def test_secrets_are_scrubbed_from_call_errors(stub: _Stub) -> None:
         with pytest.raises(McpCallError) as info:
             await conn.call_tool("t", {}, 1.0)
     assert "top-secret" not in str(info.value) and "[hidden]" in str(info.value)
+
+
+@_sync
+async def test_close_time_errors_are_suppressed_and_scrubbed(
+    stub: _Stub, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level("DEBUG")
+    server = McpServer(url="https://x.example/mcp", headers_from={"Authorization": "A"})
+    stub.exit_error = OSError("lost https://x.example/?k=top-secret")
+    stub.http_close_error = RuntimeError("top-secret again")
+    async with connect(server, {"A": "top-secret"}) as conn:
+        stub.call_result = _Obj(is_error=False, structured_content=None, content=[])
+        assert (await conn.call_tool("t", {}, 1.0)).text == ""
+    assert stub.http_client_closed
+    assert "top-secret" not in caplog.text and "[hidden]" in caplog.text
+
+
+@_sync
+async def test_cancellation_during_teardown_propagates(stub: _Stub) -> None:
+    stub.exit_error = asyncio.CancelledError()
+    with pytest.raises(asyncio.CancelledError):
+        async with connect(McpServer(command=["a"]), {}):
+            pass
+
+
+@_sync
+async def test_caller_body_exceptions_propagate_unchanged_despite_close_errors(
+    stub: _Stub,
+) -> None:
+    stub.exit_error = OSError("close failed")
+    boom = ValueError("from the caller")
+    with pytest.raises(ValueError) as info:
+        async with connect(McpServer(command=["a"]), {}):
+            raise boom
+    assert info.value is boom

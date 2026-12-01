@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import logging
 import unicodedata
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager
@@ -35,6 +36,7 @@ _MAX_PAGES = 50
 _MESSAGE_LIMIT = 1000
 _INSTALL_HINT = "install the extra: pip install 'autobot-flow[mcp]'"
 
+_log = logging.getLogger(__name__)
 _Scrub = Callable[[str], str]
 
 
@@ -156,31 +158,55 @@ async def connect(server: McpServer, environ: Mapping[str, str]) -> AsyncIterato
     header_values = _lookup(list(server.headers_from.values()), environ)
     scrub = _scrubber([*env_values.values(), *header_values.values()])
 
-    async with AsyncExitStack() as stack:
-        target: Any
+    stack = AsyncExitStack()
+    try:
+        connection = await _open(
+            stack, server, header_values, env_values, scrub, Client, StdioServerParameters
+        )
+        yield connection
+    finally:
+        # Teardown is best-effort: a close failure must neither mask the caller's outcome nor
+        # surface a message (which may embed a secret). Cancellation and other BaseExceptions
+        # still propagate; the caller's own exceptions are never touched here.
         try:
-            if server.command:
-                target = StdioServerParameters(
-                    command=server.command[0],
-                    args=server.command[1:],
-                    env={**server.env, **env_values},
-                    cwd=server.cwd,
-                )
-            elif server.headers_from:
-                import httpx2
-                from mcp.client.streamable_http import streamable_http_client
-
-                http = httpx2.AsyncClient(
-                    headers={h: header_values[v] for h, v in server.headers_from.items()}
-                )
-                stack.push_async_callback(http.aclose)
-                target = streamable_http_client(server.url or "", http_client=http)
-            else:
-                target = server.url
-            async with asyncio.timeout(CONNECT_TIMEOUT):
-                client = await stack.enter_async_context(Client(target))
-        except TimeoutError:
-            raise McpConnectError(f"timed out after {CONNECT_TIMEOUT:g} seconds") from None
+            await stack.aclose()
         except Exception as exc:
-            raise McpConnectError(_describe(exc, scrub)) from None
-        yield _SdkConnection(client, scrub)
+            _log.debug("mcp close failed: %s", _describe(exc, scrub))
+
+
+async def _open(
+    stack: AsyncExitStack[bool | None],
+    server: McpServer,
+    header_values: dict[str, str],
+    env_values: dict[str, str],
+    scrub: _Scrub,
+    client_cls: Any,
+    params_cls: Any,
+) -> _SdkConnection:
+    try:
+        target: Any
+        if server.command:
+            target = params_cls(
+                command=server.command[0],
+                args=server.command[1:],
+                env={**server.env, **env_values},
+                cwd=server.cwd,
+            )
+        elif server.headers_from:
+            import httpx2
+            from mcp.client.streamable_http import streamable_http_client
+
+            http = httpx2.AsyncClient(
+                headers={h: header_values[v] for h, v in server.headers_from.items()}
+            )
+            stack.push_async_callback(http.aclose)
+            target = streamable_http_client(server.url or "", http_client=http)
+        else:
+            target = server.url
+        async with asyncio.timeout(CONNECT_TIMEOUT):
+            client = await stack.enter_async_context(client_cls(target))
+    except TimeoutError:
+        raise McpConnectError(f"timed out after {CONNECT_TIMEOUT:g} seconds") from None
+    except Exception as exc:
+        raise McpConnectError(_describe(exc, scrub)) from None
+    return _SdkConnection(client, scrub)
