@@ -166,7 +166,7 @@ def problems_from_validation(
         )
         path = join_path(base + loc)
         if kind == "flow_value":
-            problem = Problem("E_VALUE", path, str(ctx["reason"]))
+            problem = Problem(str(ctx.get("code", "E_VALUE")), path, str(ctx["reason"]))
         elif kind == "extra_forbidden":
             problem = Problem("E_UNKNOWN_FIELD", path, "unknown field")
         elif kind == "missing":
@@ -195,6 +195,13 @@ def flow_value_error(reason: str, *path: PathPart) -> PydanticCustomError:
     ``path`` must hold only names the model defines or ``<key>``, never input text.
     """
     return PydanticCustomError("flow_value", "{reason}", {"reason": reason, "path": path})
+
+
+def flow_coded_error(code: str, reason: str, *path: PathPart) -> PydanticCustomError:
+    """Like ``flow_value_error``, but reported under its own stable ``code`` (such as E_SANDBOX)."""
+    return PydanticCustomError(
+        "flow_value", "{reason}", {"reason": reason, "path": path, "code": code}
+    )
 
 
 def flow_type_error(reason: str) -> PydanticCustomError:

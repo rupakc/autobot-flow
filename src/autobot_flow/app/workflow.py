@@ -17,14 +17,19 @@ from autobot_flow.adapters.base import Model
 from autobot_flow.adapters.embeddings import create_embedder
 from autobot_flow.adapters.registry import create_model
 from autobot_flow.app.runner import Event, Runner, RunResult
+from autobot_flow.app.sandbox_check import SandboxReport, check_sandbox, sandbox_report
 from autobot_flow.app.simulate import SimulationReport, simulate
 from autobot_flow.authority.policy import Policy
 from autobot_flow.compiler.planner import PlanDraft, make_plan
 from autobot_flow.retrieval.sources import scan_source
 from autobot_flow.retrieval.types import RetrievalError
+from autobot_flow.sandbox.capabilities import Platform
+from autobot_flow.sandbox.runtime import SandboxRuntime
+from autobot_flow.sandbox.simulated import SimulatedSandbox
 from autobot_flow.spec.config import WorkflowConfig, load_config
 from autobot_flow.spec.flow import FlowPlan, check_plan, plan_source
 from autobot_flow.spec.knowledge import RETRIEVE_TOOL
+from autobot_flow.spec.sandbox import SandboxConfig
 from autobot_flow.spec.values import FlowError, Problem, load_model
 from autobot_flow.store.runs import IndexRecord, Item, RunRecord, RunStore
 
@@ -75,8 +80,10 @@ class Workflow:
         models: Mapping[str, Model] | None = None,
         on_event: Callable[[Event], None] = lambda event: None,
         mcp_connector: Connector | None = None,
+        sandbox: SandboxRuntime | None = None,
     ) -> None:
         self.config = config
+        self._sandbox = sandbox
         self.root = (root or Path.cwd()).resolve()
         self.on_event = on_event
         self._mcp_connector = mcp_connector
@@ -121,6 +128,7 @@ class Workflow:
             self.tools[RETRIEVE_TOOL] = build_knowledge_tool(
                 config.knowledge, self.root, create_embedder
             )
+        check_sandbox(config.sandbox, self.tools)
 
     @classmethod
     def from_file(cls, path: str | Path = "autobot.yaml", **options: Any) -> Workflow:
@@ -211,9 +219,17 @@ class Workflow:
         plan = plan or self.load_plan()
         self.check(plan)
         example: dict[str, JsonValue] = {name: f"example {name}" for name in self.config.inputs}
-        report = await simulate(self.config, plan, self.tools, example, self.on_event)
+        # A simulation never uses the real sandbox, even if one was passed in for runs.
+        sandbox = SimulatedSandbox(self.config.sandbox, self.root)
+        report = await simulate(
+            self.config, plan, self.tools, example, self.on_event, sandbox=sandbox
+        )
         problems = self.check_knowledge()
         return replace(report, warnings=[*report.warnings, *problems]) if problems else report
+
+    def sandbox_report(self, platform: Platform | None = None) -> SandboxReport:
+        """What each sandbox backend can do on this machine and what each command tool gets."""
+        return sandbox_report(self.config.sandbox, self.tools, self.root, platform)
 
     async def arun(
         self, inputs: Mapping[str, JsonValue] | None = None, plan: FlowPlan | None = None
@@ -241,7 +257,9 @@ class Workflow:
         config = load_model(WorkflowConfig, record.config.encode())
         plan = load_model(FlowPlan, record.plan.encode())
         saved = Workflow(
-            config.model_copy(update={"tools": [], "mcp": {}, "knowledge": []}),
+            config.model_copy(
+                update={"tools": [], "mcp": {}, "knowledge": [], "sandbox": SandboxConfig()}
+            ),
             root=self.root,
             models=self._models,
         )
@@ -277,6 +295,8 @@ class Workflow:
             model_for=saved._model,
             on_event=self.on_event,
             reviewer="reviewer" if "reviewer" in saved._model_keys() else "default",
+            sandbox=self._sandbox,
+            root=self.root,
         )
         if hub is None:
             return await runner.drive()

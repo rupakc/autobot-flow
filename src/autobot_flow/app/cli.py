@@ -43,6 +43,7 @@ def _event(event: Event) -> None:
         "waiting": "waiting",
         "failed": "FAILED",
         "tool": "tool",
+        "sandbox": "limits",
         "reviewing": "Reviewing the result...",
     }
     text = " ".join(part for part in (labels[event.kind], event.step, event.message) if part)
@@ -159,6 +160,7 @@ def _parser() -> argparse.ArgumentParser:
         command.add_argument("item_id")
         if name == "answer":
             command.add_argument("text")
+    add("sandbox", "Show what the command-tool sandbox can and can't enforce on this machine")
     add("doctor", "Show which models are ready to use", config=False)
     mcp = commands.add_parser("mcp", help="Pin and list MCP tool servers")
     mcp_commands = mcp.add_subparsers(dest="mcp_command", required=True)
@@ -178,6 +180,46 @@ def _parser() -> argparse.ArgumentParser:
                 "--server", action="append", default=[], metavar="NAME", help="only this server"
             )
     return parser
+
+
+SANDBOX_NOTE = (
+    "The default sandbox is a resource and accident guard, not a security boundary. It limits "
+    "time, output and (where the system allows) CPU, memory, file size and open files, but it "
+    "does not stop a process from reading or writing files your account can reach, using the "
+    "network or exploiting the system. Model-written code needs a real isolation backend (a "
+    "container runtime you install); even then, containers reduce risk and do not guarantee "
+    "isolation."
+)
+
+
+def _mapping(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _sandbox_command(workflow: Workflow, args: argparse.Namespace) -> int:
+    report = workflow.sandbox_report()
+    if args.json:
+        _json({"backends": report.backends, "tools": report.tools, "note": SANDBOX_NOTE})
+        return OK
+    print(SANDBOX_NOTE + "\n\nBackends on this machine:")
+    local = report.backends["local"]
+    print(f"  local: enforces {', '.join(map(str, local['enforced'] or []))}")  # type: ignore[arg-type]
+    for limit, reason in _mapping(local["not_enforced"]).items():
+        print(f"    {limit}: {reason}")
+    container = report.backends["container"]
+    if container["available"]:
+        print(f"  container: found {container['runtime']} (not tested by this command)")
+    else:
+        print(f"  container: {container['note']}")
+    print("\nCommand tools:" if report.tools else "\nNo command tools in this workflow.")
+    for entry in report.tools:
+        print(
+            f"  {entry['tool']}: profile {entry['profile']}, backend {entry['backend']}, "
+            f"{entry['effect']}, {entry['trust']}"
+        )
+        for limit, reason in _mapping(entry["not_enforced"]).items():
+            print(f"    {limit}: {reason}")
+    return OK
 
 
 def _plan_command(workflow: Workflow, args: argparse.Namespace) -> int:
@@ -355,6 +397,8 @@ def _run_command(args: argparse.Namespace) -> int:
             _say("Next: autobot-flow simulate, then autobot-flow run")
         return OK
     workflow = Workflow.from_file(args.config, on_event=_event)
+    if args.command == "sandbox":
+        return _sandbox_command(workflow, args)
     if args.command == "plan":
         return _plan_command(workflow, args)
     if args.command == "show":

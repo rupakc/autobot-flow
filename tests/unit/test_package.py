@@ -24,6 +24,7 @@ SUBPACKAGES = [
     "app",
     "testing",
     "retrieval",
+    "sandbox",
 ]
 
 
@@ -87,6 +88,7 @@ def test_import_contracts_cover_the_decided_rules() -> None:
         "spec imports nothing else from the project",
         "kernel imports only spec",
         "authority imports only spec",
+        "sandbox imports only spec",
         "testing never imports actions",
         "retrieval imports only spec",
     }
