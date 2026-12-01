@@ -37,7 +37,11 @@ __all__ = [
     "fraction_text",
     "grade_case",
     "grade_check",
+    "outcome_from_json",
+    "outcome_to_json",
+    "split_from_json",
     "split_score",
+    "split_to_json",
 ]
 
 Verdict = Literal["pass", "fail", "indeterminate", "invalid"]
@@ -248,3 +252,109 @@ def fraction_text(value: Fraction | None) -> str:
         return "n/a"
     decimal = format(Decimal(value.numerator) / Decimal(value.denominator), ".4f")
     return f"{value.numerator}/{value.denominator} ({decimal.rstrip('0').rstrip('.')})"
+
+
+def outcome_to_json(outcome: CaseOutcome) -> dict[str, JsonValue]:
+    """The saved form of one graded trial."""
+    return {
+        "case": outcome.case_id,
+        "trial": outcome.trial,
+        "run": outcome.run_id,
+        "status": outcome.status,
+        "run_failed": outcome.run_failed,
+        "results": [
+            {
+                "index": r.index,
+                "type": r.type,
+                "verdict": r.verdict,
+                "detail": r.detail,
+                "weight": r.weight,
+                "scored": r.scored,
+            }
+            for r in outcome.results
+        ],
+    }
+
+
+def _obj(value: JsonValue) -> dict[str, JsonValue]:
+    if not isinstance(value, dict):
+        raise ValueError("expected an object")
+    return value
+
+
+def _int(value: JsonValue) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError("expected an integer")
+    return value
+
+
+def _list(value: JsonValue) -> list[JsonValue]:
+    if not isinstance(value, list):
+        raise ValueError("expected a list")
+    return value
+
+
+def _verdict(value: JsonValue) -> Verdict:
+    for known in VERDICTS:
+        if value == known:
+            return known
+    raise ValueError("unknown verdict")
+
+
+def outcome_from_json(data: JsonValue) -> CaseOutcome:
+    """Read a saved trial back. Anything malformed raises ``ValueError``."""
+    try:
+        top = _obj(data)
+        results = []
+        for item in _list(top["results"]):
+            r = _obj(item)
+            results.append(
+                CheckResult(
+                    _int(r["index"]),
+                    str(r["type"]),
+                    _verdict(r["verdict"]),
+                    str(r["detail"]),
+                    _int(r["weight"]),
+                    bool(r["scored"]),
+                )
+            )
+        return CaseOutcome(
+            str(top["case"]),
+            _int(top["trial"]),
+            str(top["run"]),
+            str(top["status"]),
+            tuple(results),
+            bool(top["run_failed"]),
+        )
+    except KeyError as exc:
+        raise ValueError("a saved case outcome is malformed") from exc
+
+
+def split_to_json(split: SplitScore) -> dict[str, JsonValue]:
+    """The saved form of a split score. Fractions are saved as ``n/d`` text."""
+    return {
+        "score": None
+        if split.score is None
+        else f"{split.score.numerator}/{split.score.denominator}",
+        "cases": split.cases,
+        "counts": dict(split.counts),
+        "run_failed": split.run_failed,
+        "must_passing": [*sorted(split.must_passing)],
+        "valid": split.valid,
+    }
+
+
+def split_from_json(data: JsonValue) -> SplitScore:
+    try:
+        top = _obj(data)
+        raw = top["score"]
+        return SplitScore(
+            None if raw is None else Fraction(str(raw)),
+            _int(top["cases"]),
+            {str(k): _int(v) for k, v in _obj(top["counts"]).items()},
+            _int(top["run_failed"]),
+            frozenset(str(x) for x in _list(top["must_passing"])),
+            bool(top["valid"]),
+        )
+    except KeyError as exc:
+        raise ValueError("a saved split score is malformed") from exc

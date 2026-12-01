@@ -3,25 +3,56 @@
 from __future__ import annotations
 
 import inspect
+import tempfile
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
+
+from pydantic import JsonValue
 
 from autobot_flow.actions.tools import Tool
 from autobot_flow.adapters.base import Model
 from autobot_flow.app.runner import RunResult
-from autobot_flow.app.simulate import fake_tools
+from autobot_flow.app.simulate import fake_model, fake_tools
 from autobot_flow.app.workflow import Workflow
-from autobot_flow.evals.scoring import Observation, ToolCall
+from autobot_flow.evals.climb import Spent, case_order
+from autobot_flow.evals.scoring import (
+    CaseOutcome,
+    Observation,
+    SplitScore,
+    ToolCall,
+    grade_case,
+    outcome_to_json,
+    split_score,
+)
+from autobot_flow.evals.validate import check_suite
 from autobot_flow.spec.config import WorkflowConfig
-from autobot_flow.spec.evals import EvalCase, EvalSuite
+from autobot_flow.spec.evals import EvalCase, EvalSuite, Split
 from autobot_flow.spec.flow import FlowPlan
-from autobot_flow.spec.values import FlowError, Problem
+from autobot_flow.spec.values import Budget, FlowError, Problem, digest
 from autobot_flow.store.evals import EvalStore
 from autobot_flow.store.runs import RunStore
 
-__all__ = ["EvalOptions", "eval_tools", "observe", "preflight", "run_case"]
+__all__ = [
+    "EvalEnv",
+    "EvalOptions",
+    "EvalReport",
+    "Usage",
+    "eval_tools",
+    "evaluate",
+    "make_env",
+    "observe",
+    "preflight",
+    "run_case",
+    "score_split",
+    "session_digests",
+]
+
+Usage = Spent
+SIMULATED_NOTE = "simulated: says nothing about real quality"
+MODEL_JUDGED_NOTE = "includes model-judged checks; not validated against human labels"
 
 
 @dataclass(frozen=True)
@@ -124,3 +155,184 @@ async def run_case(
     )
     result = await runner.drive()
     return result, observe(store, result)
+
+
+@dataclass(frozen=True)
+class EvalEnv:
+    """Everything a case run needs besides the plan: tools, config, models and review."""
+
+    tools: Mapping[str, Tool]
+    config: WorkflowConfig
+    model_for: Callable[[str], Model] | None
+    review: bool
+
+
+def make_env(workflow: Workflow, options: EvalOptions) -> EvalEnv:
+    """Live: the workflow as it is. Simulation: fake tools, no usage limits, fake models.
+
+    In simulation a model is only used if the caller passed it to the workflow. Everything else
+    is the generic fake, and the reviewer is skipped unless the caller supplied one.
+    """
+    tools = eval_tools(workflow, options)
+    if not options.simulate:
+        return EvalEnv(tools, workflow.config, None, True)
+    given = workflow._given
+    reviewer = "reviewer" if "reviewer" in workflow._model_keys() else "default"
+    return EvalEnv(
+        tools,
+        workflow.config.model_copy(update={"budget": Budget()}),
+        lambda key: given[key] if key in given else fake_model(),
+        reviewer in given,
+    )
+
+
+def _usage(result: RunResult) -> Usage:
+    raw = result.usage
+    calls, tokens, usd = raw.get("model_calls", 0), raw.get("tokens", 0), raw.get("usd", "0")
+    return Usage(
+        calls if isinstance(calls, int) else 0,
+        tokens if isinstance(tokens, int) else 0,
+        Decimal(str(usd)),
+    )
+
+
+def _starter(
+    store: EvalStore, session: str, step: int, case: str, trial: int
+) -> Callable[[str], None]:
+    def start(run_id: str) -> None:
+        store.start_case_run(session, step, case, trial, run_id)
+
+    return start
+
+
+async def score_split(
+    workflow: Workflow,
+    plan: FlowPlan,
+    suite: EvalSuite,
+    split: Split,
+    *,
+    store: EvalStore,
+    session: str,
+    step: int,
+    env: EvalEnv,
+    trials: int,
+    seed: int,
+) -> tuple[SplitScore, list[CaseOutcome], Usage]:
+    """Run every case of one split, ``trials`` times each, and record each trial as it goes."""
+    cases = {case.id: case for case in suite.cases if case.split == split}
+    outcomes: list[CaseOutcome] = []
+    spent = Usage()
+    for case_id in case_order(seed, step, list(cases)):
+        case = cases[case_id]
+        for trial in range(trials):
+            result, observation = await run_case(
+                workflow,
+                plan,
+                case,
+                trial,
+                store=store,
+                tools=env.tools,
+                model_graded=suite.model_graded,
+                config=env.config,
+                model_for=env.model_for,
+                review=env.review,
+                on_start=_starter(store, session, step, case_id, trial),
+            )
+            outcome = grade_case(
+                case, trial, result.run_id, observation, model_graded=suite.model_graded
+            )
+            store.finish_case_run(session, step, case_id, trial, outcome_to_json(outcome))
+            outcomes.append(outcome)
+            spent = spent + _usage(result)
+    return split_score(list(cases.values()), outcomes), outcomes, spent
+
+
+@dataclass(frozen=True)
+class EvalReport:
+    session: str
+    simulated: bool
+    splits: dict[str, SplitScore]
+    outcomes: list[CaseOutcome]
+    usage: Usage
+    note: str
+
+
+def session_digests(workflow: Workflow, suite: EvalSuite, plan: FlowPlan) -> dict[str, str]:
+    """The three things a resumed session must find unchanged."""
+    return {
+        "suite": digest(suite.model_dump(mode="json")),
+        "config": digest(workflow.config.model_dump(mode="json")),
+        "plan": digest(plan.model_dump(mode="json")),
+    }
+
+
+def _settings(workflow: Workflow, suite: EvalSuite, options: EvalOptions) -> dict[str, JsonValue]:
+    climb = suite.climb.model_dump(mode="json") if suite.climb else None
+    return {
+        "simulate": options.simulate,
+        "model_graded": suite.model_graded,
+        "climb": climb,
+        "goal": workflow.config.goal,
+    }
+
+
+async def evaluate(
+    workflow: Workflow, suite: EvalSuite, plan: FlowPlan, options: EvalOptions
+) -> EvalReport:
+    """Score a plan on every split that has cases, and record one session with a baseline step."""
+    check_suite(
+        suite,
+        inputs=workflow.config.inputs,
+        criteria=workflow.config.evaluation,
+        plan=plan,
+        model_keys=workflow._model_keys(),
+    )
+    workflow.check(plan)
+    preflight(workflow, plan, suite, options)
+    trials = suite.climb.trials if suite.climb else 1
+    seed = suite.climb.seed if suite.climb else 0
+    splits: dict[str, SplitScore] = {}
+    outcomes: list[CaseOutcome] = []
+    spent = Usage()
+
+    async def score(store: EvalStore) -> str:
+        nonlocal spent
+        session = store.create_session(
+            _settings(workflow, suite, options),
+            session_digests(workflow, suite, plan),
+            plan.model_dump_json(),
+        )
+        store.add_step(session, 0, "baseline", "", None)
+        env = make_env(workflow, options)
+        order: tuple[Split, ...] = ("dev", "validation", "holdout")
+        for split in order:
+            if not any(case.split == split for case in suite.cases):
+                continue
+            score_, found, used = await score_split(
+                workflow,
+                plan,
+                suite,
+                split,
+                store=store,
+                session=session,
+                step=0,
+                env=env,
+                trials=trials,
+                seed=seed,
+            )
+            splits[split] = score_
+            outcomes.extend(found)
+            spent = spent + used
+        store.finish_session(session, "finished", "eval", plan.model_dump_json())
+        return session
+
+    if options.simulate:
+        with tempfile.TemporaryDirectory(prefix="autobot-flow-evals-") as folder:
+            session = await score(EvalStore(Path(folder) / "evals.db"))
+    else:
+        path = options.store_path or workflow.root / ".autobot-flow" / "evals.db"
+        session = await score(EvalStore(path))
+    notes = [SIMULATED_NOTE] if options.simulate else []
+    if suite.model_graded == "score":
+        notes.append(MODEL_JUDGED_NOTE)
+    return EvalReport(session, options.simulate, splits, outcomes, spent, "; ".join(notes))
