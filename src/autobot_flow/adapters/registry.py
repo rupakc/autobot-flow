@@ -47,7 +47,8 @@ _APIS: dict[str, _Api] = {
 }
 _UNAVAILABLE = {
     "perplexity": "unavailable: its chat completions API is documented to end on 2026-09-27 "
-    "and the replacement is not OpenAI-compatible (see docs/models.md)"
+    "and the replacement is not OpenAI-compatible (see docs/models.md)",
+    "opencode": "unavailable: not supported yet (see docs/models.md)",
 }
 
 
@@ -105,7 +106,10 @@ def available() -> list[ProviderStatus]:
     env = os.environ
     out = [
         ProviderStatus(
-            "anthropic", "api", bool(env.get("ANTHROPIC_API_KEY")), "set ANTHROPIC_API_KEY"
+            "anthropic",
+            "api",
+            bool(env.get("ANTHROPIC_API_KEY")),
+            "ready" if env.get("ANTHROPIC_API_KEY") else "set ANTHROPIC_API_KEY",
         )
     ]
     for name, api in _APIS.items():
@@ -114,7 +118,7 @@ def available() -> list[ProviderStatus]:
         hint = "ready" if not missing else "set " + " and ".join(missing)
         out.append(ProviderStatus(name, "api", not missing, hint))
     for name, why in _UNAVAILABLE.items():
-        out.append(ProviderStatus(name, "api", False, why))
+        out.append(ProviderStatus(name, "command" if name == "opencode" else "api", False, why))
     for name, command in COMMANDS.items():
         found = shutil.which(command.exe) is not None
         out.append(

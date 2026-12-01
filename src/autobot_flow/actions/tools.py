@@ -1,0 +1,136 @@
+"""Turn Python functions into tools that agents can use."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import importlib.util
+import inspect
+import sys
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, TypeVar, cast, get_type_hints, overload
+
+from pydantic import BaseModel, ConfigDict, JsonValue, create_model
+from pydantic_core import to_jsonable_python
+
+from autobot_flow.spec.flow import Effect, Risk
+from autobot_flow.spec.values import FlowError, Problem
+
+__all__ = ["Tool", "ToolError", "collect", "load_tools", "tool"]
+
+F = TypeVar("F", bound=Callable[..., Any])
+_MARK = "__autobot_tool__"
+
+
+class ToolError(Exception):
+    """Raise this from a tool when it failed and definitely changed nothing."""
+
+
+@dataclass(frozen=True)
+class Tool:
+    name: str
+    description: str
+    effect: Effect
+    risk: Risk
+    arguments: type[BaseModel]
+    function: Callable[..., Any]
+
+    @property
+    def schema(self) -> dict[str, JsonValue]:
+        return cast("dict[str, JsonValue]", self.arguments.model_json_schema())
+
+    def parse(self, arguments: JsonValue) -> dict[str, JsonValue]:
+        """Check the arguments, add defaults, and return JSON values."""
+        model = self.arguments.model_validate(arguments)
+        return cast("dict[str, JsonValue]", model.model_dump(mode="json"))
+
+    async def call(self, arguments: dict[str, JsonValue]) -> JsonValue:
+        model = self.arguments.model_validate(arguments)
+        values = {name: getattr(model, name) for name in self.arguments.model_fields}
+        if inspect.iscoroutinefunction(self.function):
+            result = await self.function(**values)
+        else:
+            result = await asyncio.to_thread(self.function, **values)
+        return cast("JsonValue", to_jsonable_python(result))
+
+
+@overload
+def tool(function: F, /) -> F: ...
+@overload
+def tool(
+    *, name: str | None = None, effect: Effect = "change", risk: Risk = "high"
+) -> Callable[[F], F]: ...
+def tool(
+    function: F | None = None,
+    /,
+    *,
+    name: str | None = None,
+    effect: Effect = "change",
+    risk: Risk = "high",
+) -> F | Callable[[F], F]:
+    """Make a function available to agents. By default, it's treated as a high-risk change."""
+
+    def mark(target: F) -> F:
+        setattr(target, _MARK, _build(target, name or target.__name__, effect, risk))
+        return target
+
+    return mark if function is None else mark(function)
+
+
+def _build(function: Callable[..., Any], name: str, effect: Effect, risk: Risk) -> Tool:
+    hints = get_type_hints(function, include_extras=True)
+    fields: dict[str, Any] = {}
+    for key, parameter in inspect.signature(function).parameters.items():
+        if parameter.kind not in (parameter.POSITIONAL_OR_KEYWORD, parameter.KEYWORD_ONLY):
+            raise TypeError(f"tool {name!r} can't use *args, **kwargs or positional-only arguments")
+        if key not in hints:
+            raise TypeError(f"tool {name!r}: add a type hint to {key!r}")
+        fields[key] = (
+            hints[key],
+            ... if parameter.default is parameter.empty else parameter.default,
+        )
+    arguments = create_model(
+        f"{name}_arguments", __config__=ConfigDict(extra="forbid", strict=False), **fields
+    )
+    return Tool(name, inspect.getdoc(function) or name, effect, risk, arguments, function)
+
+
+def collect(functions: Iterable[Callable[..., Any]]) -> dict[str, Tool]:
+    """Build a tool list from decorated functions."""
+    found: dict[str, Tool] = {}
+    for function in functions:
+        item = getattr(function, _MARK, None)
+        if not isinstance(item, Tool):
+            raise TypeError("every tool needs the @tool decorator")
+        if item.name in found:
+            raise FlowError((Problem("E_TOOL", "tools", f"two tools are named {item.name!r}"),))
+        found[item.name] = item
+    return found
+
+
+def load_tools(paths: Iterable[str], root: Path) -> list[Callable[..., Any]]:
+    """Import each Python file and return its decorated functions."""
+    functions: list[Callable[..., Any]] = []
+    for text in paths:
+        path = (root / text).resolve()
+        if not path.is_file() or path.suffix != ".py":
+            raise FlowError((Problem("E_TOOL", "tools", f"no Python file at {text!r}"),))
+        name = f"autobot_flow_tools_{hashlib.sha256(str(path).encode()).hexdigest()[:12]}"
+        spec = importlib.util.spec_from_file_location(name, path)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        sys.path.insert(0, str(path.parent))
+        try:
+            spec.loader.exec_module(module)
+        finally:
+            sys.path.remove(str(path.parent))
+        functions += [
+            value
+            for value in vars(module).values()
+            if isinstance(getattr(value, _MARK, None), Tool)
+            and getattr(value, "__module__", None) == name
+        ]
+    return functions

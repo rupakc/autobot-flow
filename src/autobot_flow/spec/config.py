@@ -321,6 +321,7 @@ class WorkflowConfig(FrozenModel):
     labels: dict[str, dict[str, JsonValue]] = Field(default_factory=dict)
     budget: Budget = Field(default_factory=Budget)
     models: dict[str, str] = Field(default_factory=dict)
+    tools: list[str] = Field(default_factory=list)
     reads: list[JsonValue] = Field(default_factory=list)
     rules: list[JsonValue] = Field(default_factory=list)
     verification: Verification = Field(default_factory=Verification)

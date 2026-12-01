@@ -5,5 +5,22 @@ before 1.0.
 
 ## Unreleased
 
-- Project foundation: package skeleton, development checks, private-term and secret scanning,
-  continuous integration.
+## 0.1.0 - 2026-12-01
+
+The first working release. Describe a workflow in plain text, then plan, simulate and run it with a
+team of AI agents.
+
+- **Planning:** a model turns your goal into agents and steps. It can ask you questions first. The
+  plan is checked, and the model gets up to three tries to fix any problems. You can review and edit
+  the saved plan.
+- **Simulation:** try a plan without calling models or tool functions. See the order of the steps,
+  which tools would be used, and what would need your approval or be blocked.
+- **Runs:** independent steps run in parallel. Progress is saved, so you can resume after a pause or
+  failure. Interrupted changes are never repeated automatically.
+- **Your choice of autonomy:** `supervised`, `semi-autonomous`, `fully-autonomous` or your own label,
+  with rules for each tool. If no rule matches, you are asked.
+- **Tools:** use Python functions with the `@tool` decorator. They work the same way with every model.
+- **Models:** connect to AI providers, local OpenAI-compatible servers and coding agents. See
+  `docs/models.md` for the list and how each one was tested.
+- **AI review** against your own criteria, and limits on time, model calls, tool calls, tokens and cost.
+- A command-line tool, a Python API, and a working example from `autobot-flow init`.

@@ -1,0 +1,286 @@
+"""The ``autobot-flow`` command."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+from pydantic_core import to_jsonable_python
+
+from autobot_flow import __version__
+from autobot_flow.adapters.base import ModelError
+from autobot_flow.adapters.registry import available
+from autobot_flow.app.runner import Event, RunResult
+from autobot_flow.app.starter import write_starter
+from autobot_flow.app.workflow import Workflow
+from autobot_flow.spec.flow import FlowPlan
+from autobot_flow.spec.values import FlowError
+from autobot_flow.store.runs import Item
+
+__all__ = ["main"]
+
+OK, FAILED, USAGE, WAITING = 0, 1, 2, 3
+
+
+def _say(text: str = "") -> None:
+    print(text, file=sys.stderr, flush=True)
+
+
+def _event(event: Event) -> None:
+    labels = {
+        "started": "start",
+        "done": "done",
+        "waiting": "waiting",
+        "failed": "FAILED",
+        "tool": "tool",
+        "reviewing": "Reviewing the result...",
+    }
+    text = " ".join(part for part in (labels[event.kind], event.step, event.message) if part)
+    _say(f"  {text}")
+
+
+def _json(value: Any) -> None:
+    print(json.dumps(to_jsonable_python(value), ensure_ascii=False, indent=2))
+
+
+def _show_plan(plan: FlowPlan) -> None:
+    print(f"{plan.summary}\n\nAgents:")
+    for agent in plan.agents:
+        print(f"  {agent.name} ({agent.model}): {', '.join(agent.tools) or 'no tools'}")
+    print("\nSteps:")
+    for step in plan.steps:
+        after = f" (after {', '.join(step.after)})" if step.after else ""
+        print(f"  {step.id}: {step.agent}{after}\n      {step.task}")
+    print(f"\nResult: {plan.result_step}")
+
+
+def _show_item(item: Item) -> None:
+    _say(f"\n[{item.id}] {item.step}: {item.prompt}")
+    if item.details:
+        _say(json.dumps(item.details, ensure_ascii=False, indent=2))
+
+
+def _prompt(item: Item) -> str:
+    choices = {"approval": "approve/deny", "uncertain": "done/retry"}.get(item.kind, "answer")
+    print(f"{choices}> ", end="", file=sys.stderr, flush=True)
+    line = sys.stdin.readline()
+    if not line:
+        raise EOFError
+    return line.strip()
+
+
+def _finish(workflow: Workflow, result: RunResult, args: argparse.Namespace) -> int:
+    while result.waiting and not args.json and sys.stdin.isatty():
+        for item in result.waiting:
+            _show_item(item)
+            while True:
+                try:
+                    workflow.answer(item.id, _prompt(item))
+                    break
+                except EOFError:
+                    _say("\nSaved. Continue with: autobot-flow resume " + result.run_id)
+                    return WAITING
+                except ValueError as exc:
+                    _say(str(exc))
+        result = workflow.resume(result.run_id)
+    if args.json:
+        _json(result)
+    else:
+        for name, error in result.errors.items():
+            _say(f"{name}: {error}")
+        if result.status == "completed":
+            output = result.output
+            print(output if isinstance(output, str) else json.dumps(output, indent=2))
+        if result.review:
+            _say("\nAI review (an opinion, not proof):")
+        for entry in result.review:
+            passed = entry["passed"]
+            mark = "pass" if passed is True else "FAIL" if passed is False else "unclear"
+            _say(f"  {mark}: {entry['criterion']}\n    {entry['reason']}")
+        for item in result.waiting:
+            _show_item(item)
+        if result.waiting:
+            _say("\nUse approve, deny or answer with the ID above, then resume the run.")
+        _say(f"\nRun {result.run_id}: {result.status}. Usage: {json.dumps(result.usage)}")
+    return {"completed": OK, "waiting": WAITING}.get(result.status, FAILED)
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="autobot-flow", description="Describe a workflow. AI agents plan it and run it."
+    )
+    parser.add_argument("--version", action="version", version=__version__)
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    def add(name: str, text: str, *, config: bool = True) -> argparse.ArgumentParser:
+        command = commands.add_parser(name, help=text, description=text)
+        command.add_argument("--json", action="store_true", help="print JSON to stdout")
+        if config:
+            command.add_argument("-c", "--config", default="autobot.yaml", help="the workflow file")
+        return command
+
+    init = add("init", "Create a working example in a folder", config=False)
+    init.add_argument("folder", nargs="?", default=".")
+    init.add_argument("--model", required=True, help="for example, claude-code:default")
+    plan = add("plan", "Turn the workflow into a plan and save it")
+    plan.add_argument(
+        "--answer",
+        action="append",
+        nargs=2,
+        default=[],
+        metavar=("QUESTION", "ANSWER"),
+        help="answer a question from an earlier try; repeat as needed",
+    )
+    add("show", "Show the saved plan")
+    add("simulate", "Try the plan without calling models or running tool functions")
+    run = add("run", "Run the saved plan")
+    run.add_argument(
+        "-i", "--input", action="append", default=[], metavar="NAME=VALUE", help="set an input"
+    )
+    run.add_argument("--inputs", type=Path, metavar="FILE", help="read inputs from a JSON file")
+    add("resume", "Continue a run").add_argument("run_id")
+    add("status", "List runs, and anything waiting for you")
+    for name, text in (
+        ("approve", "Approve a tool call"),
+        ("deny", "Refuse a tool call"),
+        ("answer", "Answer a question (or use done or retry for an unclear change)"),
+    ):
+        command = add(name, text)
+        command.add_argument("item_id")
+        if name == "answer":
+            command.add_argument("text")
+    add("doctor", "Show which models are ready to use", config=False)
+    return parser
+
+
+def _plan_command(workflow: Workflow, args: argparse.Namespace) -> int:
+    answers = {question: answer for question, answer in args.answer}
+    while True:
+        _say("Planning...")
+        draft = workflow.plan(answers)
+        if draft.plan:
+            path = workflow.save_plan(draft.plan)
+            if args.json:
+                _json(draft.plan)
+            else:
+                _show_plan(draft.plan)
+                _say(f"\nSaved {path.name}. Review it, then run: autobot-flow simulate")
+            return OK
+        if args.json or not sys.stdin.isatty():
+            if args.json:
+                _json({"questions": draft.questions})
+            else:
+                for question in draft.questions:
+                    print(question)
+                _say('\nRun plan again with --answer "QUESTION" "ANSWER" for each one.')
+            return WAITING
+        for question in draft.questions:
+            _say(f"\n{question}")
+            while not (answer := _prompt(Item("", "", "plan", "question", question, None, None))):
+                pass
+            answers[question] = answer
+
+
+def _inputs(args: argparse.Namespace) -> dict[str, Any]:
+    values: dict[str, Any] = {}
+    if args.inputs:
+        loaded = json.loads(args.inputs.read_text(encoding="utf-8"))
+        if not isinstance(loaded, dict):
+            raise ValueError("the inputs file must contain a JSON object")
+        values.update(loaded)
+    for text in args.input:
+        name, separator, value = text.partition("=")
+        if not separator:
+            raise ValueError(f"write inputs as NAME=VALUE, not {text!r}")
+        values[name] = value
+    return values
+
+
+def _run_command(args: argparse.Namespace) -> int:
+    if args.command == "doctor":
+        providers = available()
+        if args.json:
+            _json(providers)
+        else:
+            for provider in providers:
+                mark = "ready  " if provider.ready else "not set"
+                print(f"{mark}  {provider.name}: {provider.hint}")
+        return OK
+    if args.command == "init":
+        folder = Path(args.folder)
+        paths = write_starter(folder, args.model)
+        if args.json:
+            _json([str(path) for path in paths])
+        else:
+            print("Created " + ", ".join(path.relative_to(folder).as_posix() for path in paths))
+            _say("Next: autobot-flow simulate, then autobot-flow run")
+        return OK
+    workflow = Workflow.from_file(args.config, on_event=_event)
+    if args.command == "plan":
+        return _plan_command(workflow, args)
+    if args.command == "show":
+        plan = workflow.load_plan()
+        if args.json:
+            _json(plan)
+        else:
+            _show_plan(plan)
+        return OK
+    if args.command == "simulate":
+        report = workflow.simulate()
+        if args.json:
+            _json(report)
+        else:
+            print(f"Simulation: {report.status} (no models or tool functions were called)")
+            for title, lines in (
+                ("Finished steps", report.order),
+                ("Tools used", report.tools),
+                ("Would ask you first", report.approvals),
+                ("Blocked by a rule", report.blocked),
+                ("Warnings", report.warnings),
+                ("Errors", [f"{name}: {text}" for name, text in report.errors.items()]),
+            ):
+                if lines:
+                    print(f"{title}:\n  " + "\n  ".join(lines))
+        return OK if report.status == "completed" else FAILED
+    if args.command == "run":
+        return _finish(workflow, workflow.run(_inputs(args)), args)
+    if args.command == "resume":
+        return _finish(workflow, workflow.resume(args.run_id), args)
+    if args.command == "status":
+        runs, waiting = workflow.runs(), workflow.waiting()
+        if args.json:
+            summary = [{"id": r.id, "created": r.created, "status": r.status} for r in runs]
+            _json({"runs": summary, "waiting": waiting})
+        else:
+            for record in runs:
+                print(f"{record.id}  {record.created}  {record.status}")
+            for item in waiting:
+                _show_item(item)
+        return OK
+    answer = args.text if args.command == "answer" else args.command
+    item = workflow.answer(args.item_id, answer)
+    if args.json:
+        _json(item)
+    else:
+        print(f"Saved. Continue with: autobot-flow resume {item.run}")
+    return OK
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run one command. Exit codes: 0 done, 1 failed, 2 invalid use, 3 waiting for you."""
+    args = _parser().parse_args(argv)
+    try:
+        return _run_command(args)
+    except KeyboardInterrupt:
+        _say("\nStopped. Use 'autobot-flow status' to find the run, then resume it.")
+        return FAILED
+    except ModelError as exc:
+        _say(f"Model error: {exc}")
+        return FAILED
+    except (EOFError, FlowError, KeyError, OSError, TypeError, ValueError) as exc:
+        _say(f"Error: {exc.args[0] if isinstance(exc, KeyError) else exc}")
+        return USAGE

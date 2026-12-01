@@ -204,8 +204,8 @@ def test_retries_stop_at_the_total_time_limit(
     now = [0.0]
 
     def slow_failure(h: http.server.BaseHTTPRequestHandler) -> None:
+        now[0] += 40  # the fake clock: each request takes 40 s; moved before the client can reply
         status(503)(h)
-        now[0] += 40  # the fake clock: each request takes 40 s
 
     server = serve({"/release/x": [slow_failure]})
     waits: list[float] = []

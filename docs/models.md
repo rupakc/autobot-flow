@@ -25,7 +25,7 @@ An API:
 
 ```sh
 export OPENAI_API_KEY=...        # your key
-# autobot.yaml: model: openai:<model-name>
+# autobot.yaml: models: {default: "openai:<model-name>"}
 ```
 
 A local server (Ollama, llama.cpp, vLLM and similar; use the base URL up to and including `/v1`):
@@ -33,13 +33,13 @@ A local server (Ollama, llama.cpp, vLLM and similar; use the base URL up to and 
 ```sh
 export AUTOBOT_FLOW_BASE_URL=http://localhost:11434/v1
 # AUTOBOT_FLOW_API_KEY only if the server wants one
-# autobot.yaml: model: openai-compatible:<model-name>
+# autobot.yaml: models: {default: "openai-compatible:<model-name>"}
 ```
 
 Claude Code (uses your normal `claude` login, no API key):
 
 ```sh
-# autobot.yaml: model: claude-code:default      (or claude-code:<model>)
+# autobot.yaml: models: {default: "claude-code:default"}      (or claude-code:<model>)
 ```
 
 From Python: `create_model("openai:<model-name>")` returns a model; `available()` lists each provider

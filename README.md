@@ -1,36 +1,176 @@
 # autobot-flow
 
-**Status: pre-release (`0.1.0.dev0`). Nothing here is ready to use yet.**
+**Describe a workflow in plain text. A team of AI agents plans it and runs it.**
 
-autobot-flow is meant to turn a plain-text workflow description into a reviewed plan, then build,
-simulate and run it with deterministic checks on every real-world effect. That is the goal, not
-what exists today. The design lives in `docs/superpowers/specs/`.
+You write a goal. autobot-flow works out which agents and steps it needs, lets you try the plan
+without calling a model, and then runs it. Steps that don't depend on each other run in parallel.
+Progress is saved, so a run can pause for your approval and continue later.
 
-## What works today
+> This is an early release (0.1.0). Config files and the Python API may change before 1.0.
 
-- An importable, typed Python package: `autobot_flow.__version__`.
-- Empty packages for the planned layers (`spec`, `kernel`, `authority`, `store`, `effects`,
-  `actions`, `app`, `testing`), with import rules between them enforced in CI.
-- Development checks: formatting, linting, strict typing, import rules, tests with branch
-  coverage, and a scanner that keeps organization-specific terms and secrets out of the repository.
+## Install
 
-There is no command-line tool, no workflow engine and no release on PyPI.
-
-## Develop
-
-Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/).
+You need Python 3.11 or newer. Install the wheel from the
+[v0.1.0 release](https://github.com/rupakc/autobot-flow/releases/tag/v0.1.0):
 
 ```
-uv sync
-make check
+pip install https://github.com/rupakc/autobot-flow/releases/download/v0.1.0/autobot_flow-0.1.0-py3-none-any.whl
 ```
 
-Before any push, commit everything and run `make prepush` (see `CONTRIBUTING.md`).
+It isn't on PyPI yet.
 
-## Project files
+## Try it in two minutes
 
-- `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `CHANGELOG.md`
-- `AGENTS.md`: shared rules for people and coding agents
+```
+mkdir demo && cd demo
+autobot-flow doctor                              # see which models are ready to use
+autobot-flow init --model claude-code:sonnet     # or another ready model
+autobot-flow simulate                            # free: calls no models and runs no tool functions
+autobot-flow run                                 # the real run: calls your model
+```
+
+The example reads meeting notes, finds the decisions and action items in parallel, writes
+`brief.md`, and asks an AI reviewer to check the result. It includes a ready-made plan. To have the
+model make a new one, run `autobot-flow plan`.
+
+## Use it in your own project
+
+**1. Describe the workflow** in `autobot.yaml`. Only `goal` is required to load the file, but you
+need a model before you can make a plan.
+
+```yaml
+goal: >
+  Read new support emails, draft a reply using our help articles,
+  and create a ticket when a person needs to step in.
+inputs:
+  mailbox: Which mailbox to read
+evaluation:
+  - Every factual statement cites a help article.
+models:
+  default: openai:MODEL_NAME     # used by agents unless the plan chooses another key
+  planner: anthropic:MODEL_NAME  # optional: makes the plan
+  reviewer: gemini:MODEL_NAME    # optional: checks the result
+tools: [support_tools.py]
+rules:
+  - {action: create_ticket, effect: allow, when: {project: SUPPORT}}
+  - {action: delete_*, effect: deny}
+budget: {model_calls: 50, minutes: 10}
+```
+
+**2. Add tools.** Any Python function with type hints can be one:
+
+```python
+from autobot_flow import ToolError, tool
+
+
+@tool(effect="read")
+def read_emails(mailbox: str) -> list[dict[str, str]]:
+    """Return the unread emails in a mailbox."""
+    ...
+
+
+@tool(effect="change", risk="low")
+def create_ticket(project: str, title: str) -> str:
+    """Create a ticket and return its ID."""
+    if not title:
+        raise ToolError("A title is required")  # only use this if nothing was changed
+    ...
+```
+
+Without options, `@tool` treats a function as a high-risk change.
+
+**3. Plan, simulate and run:**
+
+```
+autobot-flow plan                          # may ask you questions first
+autobot-flow simulate
+autobot-flow run --input mailbox=support
+```
+
+`plan` saves `autobot.plan.json`. Review it, edit it if needed, and add it to version control. If
+you change the goal, inputs, outputs, evaluation or tool file list, run `plan` again.
+
+### Python
+
+```python
+from autobot_flow import Workflow
+
+workflow = Workflow.from_file("autobot.yaml")
+result = workflow.run({"mailbox": "support"})
+
+while result.status == "waiting":
+    for item in result.waiting:
+        choice = {"approval": "approve or deny", "uncertain": "done or retry"}.get(item.kind, "")
+        workflow.answer(item.id, input(f"{item.prompt} {item.details} {choice}> "))
+    result = workflow.resume(result.run_id)
+
+print(result.status, result.output, result.errors)
+```
+
+In async code, use `aplan`, `asimulate`, `arun` and `aresume`. You can also pass decorated functions
+with `tools=[...]`, or your own model objects with `models={...}`.
+
+## You choose the autonomy
+
+Your rules are checked first. `deny` beats `ask`, and `ask` beats `allow`. **If no rule matches, you
+are asked.** For changes that a rule allows, the label decides:
+
+| Label | Low-risk change | High-risk change |
+|---|---|---|
+| `supervised` | asks | asks |
+| `semi-autonomous` (default) | runs | asks |
+| `fully-autonomous` | runs | runs |
+
+Rules can match names with `*`, and exact argument values with `when`. `approval: always` always
+asks, and `approval: never` skips the label. `risk: low` or `risk: high` replaces the tool's own
+risk. If matching rules disagree, the stricter one wins. Reads run when a rule or a `reads` entry
+allows them. You can also define your own labels:
+
+```yaml
+autonomy: careful
+labels:
+  careful: {low: run, high: ask}
+```
+
+If a run needs you and can't ask in the terminal, it saves its progress and stops. Later:
+
+```
+autobot-flow status
+autobot-flow approve ITEM_ID     # or: deny ITEM_ID, or: answer ITEM_ID "text"
+autobot-flow resume RUN_ID
+```
+
+If a change was interrupted or failed with an unexpected error, autobot-flow **never repeats it by
+itself**. It asks whether the change happened: answer `done` if it did, or `retry` if it didn't.
+
+## Models
+
+See [docs/models.md](docs/models.md) for the supported providers and coding agents, setup steps, and
+which ones have been tested live. Agents use the same simple JSON format for tools with every model,
+so you can mix models in one workflow.
+
+## Good to know
+
+- Your tools are ordinary Python code. They run with your permissions, not in a sandbox. Planning
+  and simulation import your tool files, but simulation doesn't call the tool functions.
+- Simulation checks the plan's structure, rules and order. It can't tell you whether a model will do
+  good work, or whether your tools work.
+- The AI review is an opinion, not proof. A run can be `completed` even if a check failed, so read
+  the review.
+- Inputs, conversations and tool results are sent to the models you choose. They're also saved
+  unencrypted in `.autobot-flow/runs.db`.
+- Calls already in progress can go slightly over a budget limit. Token and cost limits only work
+  with models that report them.
+
+## What's next
+
+Perplexity and OpenCode, then MCP, retrieval (RAG), adapters for agent frameworks, a sandbox for generated tools, cloud deployment,
+and evals that help improve workflows. See the [first release plan](docs/mvp/v0.1.0.md) and the
+[full design](docs/superpowers/specs/2026-11-30-autobot-flow-design.md).
+
+## Contribute
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Run `uv sync`, then `make check`.
 
 ## License
 

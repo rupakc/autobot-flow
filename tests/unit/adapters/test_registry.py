@@ -98,10 +98,10 @@ def test_installed_command_is_created(monkeypatch: pytest.MonkeyPatch) -> None:
         assert status(name).ready and status(name).kind == "command"
 
 
-def test_opencode_is_not_offered() -> None:
-    with pytest.raises(ModelError, match="unknown provider"):
+def test_opencode_is_listed_as_unavailable() -> None:
+    with pytest.raises(ModelError, match="not supported yet"):
         create_model("opencode:default")
-    assert "opencode" not in [s.name for s in available()]
+    assert [s.ready for s in available() if s.name == "opencode"] == [False]
 
 
 def test_available_reports_without_leaking(monkeypatch: pytest.MonkeyPatch) -> None:

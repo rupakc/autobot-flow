@@ -42,8 +42,8 @@ def test_test_tools_are_only_in_the_dev_group() -> None:
     assert "optional-dependencies" not in PYPROJECT["project"]
 
 
-def test_version_is_the_pre_release_and_matches_metadata() -> None:
-    assert autobot_flow.__version__ == "0.1.0.dev0"
+def test_version_matches_metadata() -> None:
+    assert autobot_flow.__version__ == "0.1.0"
     assert metadata.version("autobot-flow") == autobot_flow.__version__
 
 
@@ -57,8 +57,8 @@ def test_subpackage_imports(name: str) -> None:
     assert module.__name__ == f"autobot_flow.{name}"
 
 
-def test_no_cli_entry_point_yet() -> None:
-    assert "scripts" not in PYPROJECT["project"]
+def test_cli_entry_point() -> None:
+    assert PYPROJECT["project"]["scripts"] == {"autobot-flow": "autobot_flow.app.cli:main"}
 
 
 def test_import_contracts_cover_the_decided_rules() -> None:
