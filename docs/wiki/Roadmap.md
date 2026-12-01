@@ -1,0 +1,24 @@
+# Roadmap
+
+We release small updates often. These plans may change, and there are no fixed dates.
+
+## Released
+
+- **0.1.0:** planning, simulation, parallel runs, recovery, autonomy rules, limits, AI review, the command-line tool and the Python API.
+- **0.2.0:** Perplexity and OpenCode connections, tested with a fake server and a fake command.
+
+## Next
+
+**MCP tools:** use tools from MCP servers. They'll follow the same rules, approvals, records and simulation as Python tools.
+
+## Later
+
+- Document search (RAG)
+- Adapters for other agent frameworks
+- A sandbox for generated tools
+- Cloud deployment
+- Evals that help improve workflows
+- Publishing on PyPI
+- More tests with real model services
+
+See the [changelog](https://github.com/rupakc/autobot-flow/blob/main/CHANGELOG.md) for what's been released. The [full design](https://github.com/rupakc/autobot-flow/blob/main/docs/superpowers/specs/2026-11-30-autobot-flow-design.md) covers the long-term plan.

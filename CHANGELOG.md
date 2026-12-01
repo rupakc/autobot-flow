@@ -5,6 +5,9 @@ before 1.0.
 
 ## Unreleased
 
+- **Docs:** added an interactive website, developer docs, a wiki and a comparison with links to its
+  sources.
+
 ## 0.2.0 - 2026-12-01
 
 Two more ways to connect a model.

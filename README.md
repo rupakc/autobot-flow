@@ -6,6 +6,11 @@ You write a goal. autobot-flow works out which agents and steps it needs, lets y
 without calling a model, and then runs it. Steps that don't depend on each other run in parallel.
 Progress is saved, so a run can pause for your approval and continue later.
 
+**[Try the interactive demos](https://rupakc.github.io/autobot-flow/)** |
+[Developer docs](https://rupakc.github.io/autobot-flow/docs.html) |
+[Wiki](https://github.com/rupakc/autobot-flow/wiki) |
+[Comparison](https://github.com/rupakc/autobot-flow/wiki/Comparison)
+
 > This is an early release (0.2.0). Config files and the Python API may change before 1.0.
 
 ## Install

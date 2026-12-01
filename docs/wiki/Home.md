@@ -1,0 +1,35 @@
+# autobot-flow
+
+**Describe a workflow in plain text. A team of AI agents plans it and runs it, and you decide what they can do on their own.**
+
+This wiki covers version 0.2.0, an early release. Config files and the Python API may change before 1.0. To try the interactive demos, visit the [project site](https://rupakc.github.io/autobot-flow/).
+
+## Start here
+
+| I want to... | Read |
+|---|---|
+| Try it | [Getting started](Getting-Started) |
+| Write my own workflow | [Configuration](Configuration) and [Tools](Tools) |
+| Control what agents can do | [Autonomy and rules](Autonomy-and-Rules) |
+| Understand how it works | [Architecture](Architecture) and [Algorithms](Algorithms) |
+| Handle approvals, crashes and unknown results | [Runs and recovery](Runs-and-Recovery) |
+| Add it to a project | [Python API](Python-API), [Command line](Command-Line) and [Extending](Extending) |
+| See how it compares | [Comparison](Comparison) |
+| Fix a problem | [Troubleshooting](Troubleshooting) |
+
+## The main idea
+
+Models suggest what to do. Ordinary code checks it, decides whether it's allowed, and records what happens. Four parts work together:
+
+1. A model turns your goal into a **plan you can read and edit**, and code checks it.
+2. You can **rehearse the whole plan** without calling models or tool functions.
+3. **If no rule covers an action, it asks you**, even in fully autonomous mode.
+4. If it's unclear whether a change happened, **it's never repeated automatically**.
+
+## What's ready
+
+**Available:** planning, simulation, parallel runs, pause and resume, autonomy rules, usage limits, AI review, a command-line tool and a Python API. You can use your own Python functions as tools.
+
+**Not available yet:** MCP, document search (RAG), adapters for other agent frameworks, a sandbox, cloud deployment and automatic improvement from evals. See the [roadmap](Roadmap).
+
+**Tested with real services:** only Claude Code. The other model connections have been tested with fake servers or commands. See [Models](Models).
