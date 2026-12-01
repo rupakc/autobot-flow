@@ -2,27 +2,46 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 import os
 import tempfile
 import unicodedata
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Mapping
+from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, JsonValue
 
-from autobot_flow.actions.tools import Tool
+from autobot_flow.actions.tools import Tool, ToolError
+from autobot_flow.adapters.mcp_base import (
+    Connector,
+    McpCallError,
+    McpConnection,
+    McpToolError,
+    RawResult,
+    RawTool,
+)
 from autobot_flow.spec.config import WorkflowConfig
 from autobot_flow.spec.flow import Effect, Risk
-from autobot_flow.spec.mcp import McpCatalog, McpServer, McpServerPin, McpToolDef, transport_digest
+from autobot_flow.spec.mcp import (
+    McpCatalog,
+    McpServer,
+    McpServerPin,
+    McpToolDef,
+    tool_digest,
+    transport_digest,
+)
 from autobot_flow.spec.schemas import check_schema
 from autobot_flow.spec.values import FlowError, Problem, digest, load_model
 
 __all__ = [
     "LOCK_NAME",
     "McpCaller",
+    "McpHub",
     "build_tools",
     "check_pinned",
     "exposed_digest",
@@ -111,12 +130,16 @@ class _NoModel(BaseModel):
 _DESCRIPTION_LIMIT = 1000
 
 
-def _clean(text: str) -> str:
-    """Drop non-printing and format characters (keeping newline and tab); cut to the limit."""
-    kept = "".join(
+def _strip_control(text: str) -> str:
+    """Drop non-printing and format characters, keeping newline and tab."""
+    return "".join(
         ch for ch in text if ch in "\n\t" or not unicodedata.category(ch).startswith("C")
     )
-    return kept[:_DESCRIPTION_LIMIT]
+
+
+def _clean(text: str) -> str:
+    """Strip control characters, then cut to the description limit."""
+    return _strip_control(text)[:_DESCRIPTION_LIMIT]
 
 
 def _facts(server: McpServer, tool_name: str) -> tuple[Effect, Risk]:
@@ -171,3 +194,303 @@ def build_tools(config: WorkflowConfig, catalog: McpCatalog, hub: McpCaller) -> 
                 )
             )
     return tools
+
+
+# --- the hub ----------------------------------------------------------------------------------
+
+_RESULT_LIMIT = 50_000
+_ERROR_TEXT_LIMIT = 300
+_Scrub = Callable[[str], str]
+
+
+def _scrubber(secrets: list[str]) -> _Scrub:
+    """Replace each secret value with ``[hidden]``. Longer secrets first, empty ones ignored."""
+    ordered = sorted({value for value in secrets if value}, key=len, reverse=True)
+
+    def scrub(text: str) -> str:
+        for secret in ordered:
+            text = text.replace(secret, "[hidden]")
+        return text
+
+    return scrub
+
+
+def _scrub_json(value: JsonValue, scrub: _Scrub) -> JsonValue:
+    """Scrub every string inside a JSON value, leaving its shape and non-text leaves untouched."""
+    if isinstance(value, str):
+        return scrub(value)
+    if isinstance(value, list):
+        return [_scrub_json(item, scrub) for item in value]
+    if isinstance(value, dict):
+        return {key: _scrub_json(item, scrub) for key, item in value.items()}
+    return value
+
+
+@dataclass
+class _Request:
+    """One unit of work for a session's owner task; its future carries the reply or the error."""
+
+    kind: Literal["list", "call"]
+    name: str | None
+    arguments: dict[str, JsonValue] | None
+    timeout: float | None
+    future: asyncio.Future[Any]
+
+
+class _Session:
+    """One connection to one server, owned by a single task.
+
+    The owner task enters ``async with connector(...)`` and then serves requests from a queue one
+    at a time, so a call is always made from the task that owns the connection and callers never
+    overlap. A caller that is cancelled mid-call does not touch the connection: its future is
+    cancelled, the owner finishes the in-flight call and discards the result, and the next caller
+    is served normally.
+    """
+
+    def __init__(
+        self, server: McpServer, connector: Connector, env: Mapping[str, str], scrub: _Scrub
+    ) -> None:
+        self._server = server
+        self._connector = connector
+        self._env = env
+        self.scrub = scrub
+        self.lock = asyncio.Lock()
+        self._loop = asyncio.get_running_loop()
+        self._queue: asyncio.Queue[_Request] = asyncio.Queue()
+        self._ready: asyncio.Future[None] = self._loop.create_future()
+        self._owner: asyncio.Task[None] | None = None
+        self._tools: list[RawTool] | None = None
+        self.verified: set[str] = set()
+
+    def start(self) -> None:
+        self._owner = self._loop.create_task(self._run())
+
+    async def ready(self) -> None:
+        await self._ready
+
+    async def _run(self) -> None:
+        try:
+            async with self._connector(self._server, self._env) as conn:
+                self._ready.set_result(None)
+                while True:
+                    request = await self._queue.get()
+                    await self._handle(conn, request)
+        except asyncio.CancelledError:
+            self._drain()
+            raise
+        except BaseException as exc:  # entering the connection failed, before any request
+            if not self._ready.done():
+                self._ready.set_exception(exc)
+            self._drain()
+            return
+
+    async def _handle(self, conn: McpConnection, request: _Request) -> None:
+        try:
+            if request.kind == "list":
+                reply: object = await conn.list_tools()
+            else:
+                assert request.name is not None and request.timeout is not None
+                reply = await conn.call_tool(request.name, request.arguments or {}, request.timeout)
+        except asyncio.CancelledError:
+            request.future.cancel()
+            raise
+        except BaseException as exc:
+            if not request.future.done():
+                request.future.set_exception(exc)
+            return
+        if not request.future.done():
+            request.future.set_result(reply)
+
+    def _drain(self) -> None:
+        """Cancel every request still waiting in the queue, so no caller hangs on a dead owner."""
+        while not self._queue.empty():
+            self._queue.get_nowait().future.cancel()
+
+    async def _submit(self, request: _Request) -> Any:
+        self._queue.put_nowait(request)
+        try:
+            return await request.future
+        except asyncio.CancelledError:
+            request.future.cancel()
+            raise
+
+    async def ensure_listed(self) -> list[RawTool]:
+        if self._tools is None:
+            request = _Request("list", None, None, None, self._loop.create_future())
+            tools: list[RawTool] = await self._submit(request)
+            self._tools = tools
+        return self._tools
+
+    async def invoke(self, tool: str, arguments: dict[str, JsonValue], timeout: float) -> RawResult:
+        request = _Request("call", tool, arguments, timeout, self._loop.create_future())
+        result: RawResult = await self._submit(request)
+        return result
+
+    async def aclose(self) -> None:
+        owner, self._owner = self._owner, None
+        if owner is None:
+            return
+        owner.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await owner
+
+
+class McpHub:
+    """Calls pinned MCP tools on configured servers, one connection and one call at a time.
+
+    The hub keeps a live session per server. Any failure before a request could have reached the
+    server (a bad start, a failed handshake or tool listing, or a tool that drifted from its pin)
+    is a plain ``ToolError``: nothing happened. Once a request is sent, every outcome -- a result
+    the server marks as an error, a crash, a timeout, a malformed reply -- is an
+    ``McpOutcomeUnknown``, never a ``ToolError``, and the call is never retried. Secrets named by
+    ``env_from``/``headers_from`` are scrubbed from every message and result.
+    """
+
+    def __init__(
+        self,
+        catalog: McpCatalog,
+        servers: Mapping[str, McpServer],
+        connector: Connector,
+        *,
+        root: Path,
+        environ: Mapping[str, str] | None = None,
+    ) -> None:
+        self._catalog = catalog
+        self._servers = servers
+        self._connector = connector
+        self._root = root
+        self._environ = environ
+        self._sessions: dict[str, _Session] = {}
+        self._lock = asyncio.Lock()
+
+    async def call(self, server: str, tool: str, arguments: dict[str, JsonValue]) -> JsonValue:
+        config = self._servers.get(server)
+        if config is None:
+            raise ToolError(f"there is no MCP server named '{server}'")
+        session = await self._session(server, config)
+        scrub = session.scrub
+        async with session.lock:
+            try:
+                tools = await session.ensure_listed()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                await self._drop(server, session)
+                raise ToolError(
+                    f"MCP server '{server}' could not be listed: {scrub(_describe(exc))}"
+                ) from None
+            self._check_drift(server, tool, session, tools)
+            try:
+                result = await session.invoke(tool, arguments, config.timeout)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                await self._drop(server, session)
+                raise McpCallError(scrub(f"{server}.{tool}: {_describe(exc)}")) from None
+            if result.is_error:
+                text = _strip_control(result.text)[:_ERROR_TEXT_LIMIT]
+                raise McpToolError(scrub(f"{server}.{tool} reported an error: {text}"))
+        return _shape(result, scrub)
+
+    async def close(self) -> None:
+        sessions = list(self._sessions.values())
+        self._sessions.clear()
+        for session in sessions:
+            await session.aclose()
+
+    async def _session(self, server: str, config: McpServer) -> _Session:
+        async with self._lock:
+            existing = self._sessions.get(server)
+            if existing is not None:
+                return existing
+            env = dict(self._environ if self._environ is not None else os.environ)
+            scrub = self._build_scrubber(server, config, env)
+            session = _Session(self._resolve(config), self._connector, env, scrub)
+            session.start()
+            try:
+                await session.ready()
+            except asyncio.CancelledError:
+                await session.aclose()
+                raise
+            except Exception as exc:
+                await session.aclose()
+                raise ToolError(
+                    f"MCP server '{server}' is unavailable: {scrub(_describe(exc))}"
+                ) from None
+            self._sessions[server] = session
+            return session
+
+    def _build_scrubber(self, server: str, config: McpServer, env: Mapping[str, str]) -> _Scrub:
+        secrets: list[str] = []
+        names = [*config.env_from, *config.headers_from.values()]
+        for name in names:
+            if name not in env:
+                raise ToolError(
+                    f"MCP server '{server}' needs the environment variable "
+                    f"'{name}', which is not set"
+                )
+            secrets.append(env[name])
+        return _scrubber(secrets)
+
+    def _resolve(self, config: McpServer) -> McpServer:
+        if config.cwd is None:
+            return config
+        return config.model_copy(update={"cwd": str(self._root / config.cwd)})
+
+    def _check_drift(self, server: str, tool: str, session: _Session, tools: list[RawTool]) -> None:
+        if tool in session.verified:
+            return
+        pinned = self._pinned_digest(server, tool)
+        offered = {raw.name: raw for raw in tools}.get(tool)
+        current = (
+            tool_digest(offered.name, offered.description, offered.input_schema)
+            if offered is not None
+            else None
+        )
+        if pinned is None or current is None or current != pinned:
+            raise ToolError(
+                session.scrub(
+                    f"the tool '{tool}' on server '{server}' changed since it was pinned; "
+                    "review it and run: autobot-flow mcp pin"
+                )
+            )
+        session.verified.add(tool)
+
+    def _pinned_digest(self, server: str, tool: str) -> str | None:
+        pin = self._catalog.servers.get(server)
+        if pin is None:
+            return None
+        for definition in pin.tools:
+            if definition.name == tool:
+                return definition.digest
+        return None
+
+    async def _drop(self, server: str, session: _Session) -> None:
+        async with self._lock:
+            if self._sessions.get(server) is session:
+                del self._sessions[server]
+        await session.aclose()
+
+
+def _describe(exc: BaseException) -> str:
+    """A short, control-character-free ``Type: message`` for an exception (message optional)."""
+    message = _clean(str(exc))
+    return f"{type(exc).__name__}: {message}" if message else type(exc).__name__
+
+
+def _shape(result: RawResult, scrub: _Scrub) -> dict[str, JsonValue]:
+    """Success shape: ``text`` (scrubbed, cut, with omitted notes) and ``structured``, if present.
+
+    The raw text is scrubbed and cut to the limit first, then the omitted notes are appended, so a
+    note about a dropped part always survives even when the text itself was long enough to be cut.
+    """
+    out: dict[str, JsonValue] = {}
+    text = scrub(result.text)[:_RESULT_LIMIT]
+    if result.omitted:
+        notes = "\n".join(scrub(note) for note in result.omitted)
+        text = f"{text}\n{notes}" if text else notes
+    if text:
+        out["text"] = text
+    if result.structured is not None:
+        out["structured"] = _scrub_json(result.structured, scrub)
+    return out
