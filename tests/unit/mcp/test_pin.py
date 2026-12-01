@@ -111,4 +111,4 @@ def test_missing_secret_variable_and_cwd_are_handled(FakeConnection: Any, FakeCo
     catalog, problems = asyncio.run(
         pin_servers(config, McpCatalog(), connector, root=Path("/r"), environ={"TOKEN": "v"})
     )
-    assert problems == [] and connector.servers[0].cwd == "/r/sub"
+    assert problems == [] and connector.servers[0].cwd == str(Path("/r") / "sub")
