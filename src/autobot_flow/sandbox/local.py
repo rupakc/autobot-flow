@@ -319,7 +319,9 @@ class LocalBackend:
         """The launcher's report: (applied, not applied with reasons, why it never started)."""
         if fd < 0:
             return [], {}, ""
-        os.set_blocking(fd, False)
+        set_blocking = getattr(os, "set_blocking", None)
+        if set_blocking is not None:  # absent on Windows before 3.12; fd>=0 only on POSIX
+            set_blocking(fd, False)
         chunks = b""
         with contextlib.suppress(BlockingIOError):
             while chunk := os.read(fd, 65536):
