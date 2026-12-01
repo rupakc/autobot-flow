@@ -140,3 +140,21 @@ def fake_langchain(monkeypatch: pytest.MonkeyPatch) -> types.SimpleNamespace:
         StructuredTool=_StructuredTool,
         make_tool=make_tool,
     )
+
+
+@dataclass
+class _FunctionTool:
+    name: str
+    description: str
+    params_json_schema: dict[str, Any]
+    on_invoke_tool: Any
+    strict_json_schema: bool = True
+
+
+@pytest.fixture
+def fake_agents(monkeypatch: pytest.MonkeyPatch) -> types.SimpleNamespace:
+    module = types.ModuleType("agents")
+    module.FunctionTool = _FunctionTool  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "agents", module)
+    monkeypatch.setattr(_lazy, "_distribution_version", lambda dist: "0.0-test")
+    return types.SimpleNamespace(FunctionTool=_FunctionTool)
