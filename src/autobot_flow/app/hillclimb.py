@@ -228,7 +228,10 @@ async def _climb(
         store.finish_session(run.session, "error", exc.code, "")
         raise
     assert state is not None
-    return _finish(run, state)
+    holdout: dict[str, SplitScore] | None = None
+    if state.stop not in ("baseline_invalid", "proposer_failing"):
+        holdout = await _holdout(run, state)
+    return _finish(run, state, holdout)
 
 
 def _before_run(run: _Run, *, capped: bool) -> None:
@@ -467,7 +470,20 @@ def _record(
     )
 
 
-def _finish(run: _Run, state: _State) -> ClimbReport:
+async def _holdout(run: _Run, state: _State) -> dict[str, SplitScore] | None:
+    """Score the holdout cases once for the base plan and once for the best plan.
+
+    This runs after the loop and never feeds a decision. Finished runs of a resumed session are
+    reused, so each is made once.
+    """
+    if not any(case.split == "holdout" for case in run.suite.cases):
+        return None
+    base, _ = await _score(run, run.base_plan, "holdout", 0, capped=False)
+    best, _ = await _score(run, state.plan, "holdout", -1, capped=False)
+    return {"baseline": base, "best": best}
+
+
+def _finish(run: _Run, state: _State, holdout: dict[str, SplitScore] | None) -> ClimbReport:
     assert state.baseline is not None
     reason = state.stop or "iterations"
     status = "stopped" if reason == "baseline_invalid" else "finished"
@@ -487,7 +503,7 @@ def _finish(run: _Run, state: _State) -> ClimbReport:
         state.plan,
         rows,
         run.spent,
-        None,
+        holdout,
         exploratory,
         " ".join(notes),
     )
