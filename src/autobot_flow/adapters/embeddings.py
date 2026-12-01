@@ -18,7 +18,7 @@ from autobot_flow.retrieval.dense import Embedder, HashingEmbedder
 from autobot_flow.retrieval.types import RetrievalError
 from autobot_flow.spec.knowledge import EmbedderConfig
 
-__all__ = ["OpenAICompatEmbedder", "create_embedder"]
+__all__ = ["FastEmbedEmbedder", "OpenAICompatEmbedder", "create_embedder"]
 
 BATCH = 64
 
@@ -102,6 +102,35 @@ class OpenAICompatEmbedder:
         return ordered
 
 
+class FastEmbedEmbedder:
+    """A local embedding model from the optional ``retrieval-local`` extra.
+
+    Text never leaves the machine. The library downloads the model's weights the first time a
+    model is used; that download carries no user text.
+    """
+
+    name = "fastembed"
+    remote = False
+
+    def __init__(self, model: str | None) -> None:
+        try:
+            from fastembed import TextEmbedding  # optional extra, imported only when used
+        except ImportError:
+            raise RetrievalError(
+                "install the extra: pip install 'autobot-flow[retrieval-local]'"
+            ) from None
+        try:
+            self._model = TextEmbedding(model_name=model) if model else TextEmbedding()
+            self.dimensions = len(self.embed(["probe"])[0])
+        except Exception as exc:
+            raise RetrievalError(
+                f"couldn't load the local embedding model ({type(exc).__name__})"
+            ) from None
+
+    def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        return [[float(x) for x in vector] for vector in self._model.embed(list(texts))]
+
+
 def create_embedder(config: EmbedderConfig) -> Embedder:
     """Build the embedder a source asks for. Remote ones need ``allow_remote`` (checked in spec)."""
     if config.provider == "hashing":
@@ -121,4 +150,4 @@ def create_embedder(config: EmbedderConfig) -> Embedder:
             api_key=key,
             dimensions=config.dimensions,
         )
-    raise RetrievalError(f"the {config.provider!r} embedder isn't available yet")
+    return FastEmbedEmbedder(config.model)

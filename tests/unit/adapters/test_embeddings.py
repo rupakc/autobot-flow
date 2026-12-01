@@ -124,8 +124,6 @@ def test_create_embedder(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(RetrievalError, match="EMBED_KEY"):
         em.create_embedder(EmbedderConfig(**CFG, api_key_env="EMBED_KEY"))
     assert em.create_embedder(EmbedderConfig(**CFG)).remote  # no key configured: none sent
-    with pytest.raises(RetrievalError, match="fastembed"):
-        em.create_embedder(EmbedderConfig(provider="fastembed"))
 
 
 def test_remote_index_is_recorded_before_any_text_is_sent(

@@ -29,6 +29,7 @@ dependencies = [
 
 [project.optional-dependencies]
 mcp = ["mcp>=2.3,<3"]
+retrieval-local = ["fastembed>=0.3,<1"]
 
 [project.scripts]
 autobot-flow = "autobot_flow.app.cli:main"
@@ -84,6 +85,10 @@ select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
 [tool.mypy]
 strict = true
 files = ["src"]
+
+[[tool.mypy.overrides]]
+module = "fastembed"
+ignore_missing_imports = true
 
 [tool.importlinter]
 root_package = "autobot_flow"

@@ -49,12 +49,17 @@ def test_test_tools_are_only_in_the_dev_group() -> None:
     dev = " ".join(PYPROJECT["dependency-groups"]["dev"]).lower()
     for tool in ("pytest", "mypy", "ruff", "import-linter"):
         assert tool in dev
-    assert set(PYPROJECT["project"].get("optional-dependencies", {})) == {"mcp"}
+    assert set(PYPROJECT["project"].get("optional-dependencies", {})) == {"mcp", "retrieval-local"}
 
 
 def test_mcp_is_only_an_optional_extra() -> None:
     assert PYPROJECT["project"]["optional-dependencies"]["mcp"] == ["mcp>=2.3,<3"]
     assert "mcp" not in base_dependency_names()
+
+
+def test_retrieval_local_is_only_an_optional_extra() -> None:
+    assert PYPROJECT["project"]["optional-dependencies"]["retrieval-local"] == ["fastembed>=0.3,<1"]
+    assert "fastembed" not in base_dependency_names()
 
 
 def test_version_matches_metadata() -> None:
