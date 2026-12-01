@@ -180,3 +180,16 @@ async def test_a_workflow_runs_a_schema_tool_behind_the_gate(tmp_path: Path) -> 
     workflow.answer(waiting.waiting[0].id, "approve")
     assert (await workflow.aresume(waiting.run_id)).status == "completed"
     assert calls == [{"q": "x"}]
+
+
+def test_a_schema_that_is_not_json_is_rejected() -> None:
+    async def f(**_: object) -> None: ...
+
+    with pytest.raises(FlowError) as caught:
+        schema_tool(
+            name="t",
+            description="d",
+            schema={"type": "object", "properties": {"a": object()}},  # type: ignore[dict-item]
+            function=f,
+        )
+    assert caught.value.problems[0].code == "E_TOOL"
