@@ -103,12 +103,16 @@ async def test_missing_command_is_a_connect_error() -> None:
 @_sync
 async def test_environment_is_not_inherited(monkeypatch: pytest.MonkeyPatch) -> None:
     # The variable is set in the parent, but the child's env is {**server.env, **env_from}, which
-    # is empty here, so the child never sees it. (HOME still shows through the SDK's default
+    # is empty here, so the child never sees it. (PATH still shows through the SDK's default
     # environment -- an allow-list of safe variables -- but an arbitrary secret does not.)
     monkeypatch.setenv("AUTOBOT_FLOW_TEST_SECRET", "s3cr3t")
     async with connect(SERVER, {}) as conn:
-        result = await conn.call_tool("show_env", {"name": "AUTOBOT_FLOW_TEST_SECRET"}, 10)
-        assert result.is_error is False and result.text == ""
+        secret = await conn.call_tool("show_env", {"name": "AUTOBOT_FLOW_TEST_SECRET"}, 10)
+        # Positive control: the same show_env path returns a non-empty value for an allow-listed
+        # variable, so an empty secret cannot be a false pass from a broken tool.
+        allowed = await conn.call_tool("show_env", {"name": "PATH"}, 10)
+    assert secret.is_error is False and secret.text == ""
+    assert allowed.is_error is False and allowed.text != ""
 
 
 @_sync
@@ -120,7 +124,13 @@ async def test_server_that_asks_a_question_does_not_reach_a_model_or_person() ->
     async with connect(SERVER, {}) as conn:
         with pytest.raises(McpCallError) as info:
             await conn.call_tool("ask", {}, 10)
-        assert "name" not in str(info.value).lower()
+        # Pin the real cause: the transport has no back-channel, so the server could not even send
+        # the question. This distinguishes it from a generic timeout, which a silent hang would
+        # produce instead. (Observed on mcp 2.3.0: "... no back-channel for server-initiated
+        # requests".) The question text itself never reaches the caller.
+        message = str(info.value).lower()
+        assert "back-channel" in message
+        assert "timed out" not in message and "name" not in message
 
 
 def _catalog_from(tools: list[RawTool], server: McpServer) -> McpCatalog:
