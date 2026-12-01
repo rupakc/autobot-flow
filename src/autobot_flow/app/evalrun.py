@@ -24,6 +24,7 @@ from autobot_flow.evals.scoring import (
     SplitScore,
     ToolCall,
     grade_case,
+    outcome_from_json,
     outcome_to_json,
     split_score,
 )
@@ -225,11 +226,19 @@ async def score_split(
     ``before_run`` is called before each run starts (it may raise to stop the scoring) and
     ``after_run`` gets each finished run's usage."""
     cases = {case.id: case for case in suite.cases if case.split == split}
+    saved = {(row.case, row.trial): row for row in store.case_runs(session, step)}
     outcomes: list[CaseOutcome] = []
     spent = Usage()
     for case_id in case_order(seed, step, list(cases)):
         case = cases[case_id]
         for trial in range(trials):
+            row = saved.get((case_id, trial))
+            if row is not None:
+                if row.state != "finished":
+                    message = "a case run was started but never finished; it is not repeated"
+                    raise FlowError((Problem("E_EVAL_INTERRUPTED", case_id, message),))
+                outcomes.append(outcome_from_json(row.outcome))
+                continue
             before_run()
             result, observation = await run_case(
                 workflow,

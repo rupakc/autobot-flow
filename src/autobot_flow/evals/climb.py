@@ -126,6 +126,11 @@ class Spent:
     tokens: int = 0
     usd: Decimal = Decimal(0)
 
+    def __sub__(self, other: Spent) -> Spent:
+        return Spent(
+            self.model_calls - other.model_calls, self.tokens - other.tokens, self.usd - other.usd
+        )
+
     def __add__(self, other: Spent) -> Spent:
         return Spent(
             self.model_calls + other.model_calls, self.tokens + other.tokens, self.usd + other.usd

@@ -44,6 +44,8 @@ from autobot_flow.evals.scoring import (
     CaseOutcome,
     SplitScore,
     describe_check,
+    outcome_from_json,
+    split_from_json,
     split_to_json,
 )
 from autobot_flow.evals.tunables import (
@@ -61,7 +63,7 @@ from autobot_flow.spec.flow import FlowPlan
 from autobot_flow.spec.values import FlowError, Problem, digest
 from autobot_flow.store.evals import EvalStore, StepRow
 
-__all__ = ["LOCAL_SEARCH_NOTE", "ClimbReport", "climb"]
+__all__ = ["LOCAL_SEARCH_NOTE", "ClimbReport", "climb", "replay"]
 
 DEV_ONLY_NOTE = "dev_only: nothing was held back, so the result may be overfitted to the dev cases"
 EXPLORATORY_NOTE = "exploratory: accepted on model-judged scores that are not validated"
@@ -105,6 +107,7 @@ class _Run:
     base_plan: FlowPlan
     digests: dict[str, str]
     spent: Spent = field(default_factory=Spent)
+    step_before: Spent = field(default_factory=Spent)
 
     @property
     def tunables(self) -> list[Tunable]:
@@ -160,15 +163,25 @@ async def climb(
     plan: FlowPlan,
     options: EvalOptions,
     proposer: Model,
+    *,
+    resume: str | None = None,
 ) -> ClimbReport:
-    """Score the plan, then try one tunable change at a time, keeping only a clear gain."""
+    """Score the plan, then try one tunable change at a time, keeping only a clear gain.
+
+    With ``resume`` the session continues from its saved state. A step whose proposer call or case
+    run was started but not finished is marked interrupted and is never repeated.
+    """
     settings = _precheck(workflow, suite, plan, options)
-    if options.simulate:
+    if options.store_path is None and options.simulate:
+        if resume is not None:
+            message = "simulated sessions are not kept; give a store path to resume one"
+            raise _error("E_EVAL_SESSION", "resume", message)
         with tempfile.TemporaryDirectory(prefix="autobot-flow-evals-") as folder:
             store = EvalStore(Path(folder) / "evals.db")
-            return await _climb(store, workflow, suite, settings, plan, options, proposer)
+            return await _climb(store, workflow, suite, settings, plan, options, proposer, None)
     path = options.store_path or workflow.root / ".autobot-flow" / "evals.db"
-    return await _climb(EvalStore(path), workflow, suite, settings, plan, options, proposer)
+    store = EvalStore(path)
+    return await _climb(store, workflow, suite, settings, plan, options, proposer, resume)
 
 
 async def _climb(
@@ -179,29 +192,40 @@ async def _climb(
     plan: FlowPlan,
     options: EvalOptions,
     proposer: Model,
+    resume: str | None,
 ) -> ClimbReport:
-    digests = session_digests(workflow, suite, plan)
-    session = store.create_session(
-        {
-            "simulate": options.simulate,
-            "model_graded": suite.model_graded,
-            "climb": settings.model_dump(mode="json"),
-            "tunable": [item.model_dump(mode="json") for item in suite.tunable],
-        },
-        digests,
-        plan.model_dump_json(),
-    )
-    run = _Run(
-        workflow, suite, settings, options, proposer, make_env(workflow, options),
-        store, session, plan, digests,
-    )  # fmt: skip
-    state: _State | None = None
+    pending: StepRow | None = None
+    state: _State | None
+    if resume is not None:
+        run, state, pending = _resume(
+            store, workflow, suite, settings, plan, options, proposer, resume
+        )
+    else:
+        digests = session_digests(workflow, suite, plan)
+        session = store.create_session(
+            {
+                "simulate": options.simulate,
+                "model_graded": suite.model_graded,
+                "climb": settings.model_dump(mode="json"),
+                "tunable": [item.model_dump(mode="json") for item in suite.tunable],
+            },
+            digests,
+            plan.model_dump_json(),
+        )
+        run = _Run(
+            workflow, suite, settings, options, proposer, make_env(workflow, options),
+            store, session, plan, digests,
+        )  # fmt: skip
+        state = None
     try:
-        state = await _baseline(run)
+        if state is None:
+            state = await _baseline(run)
         if state.stop is None:
+            if pending is not None:
+                await _continue(run, state, pending)
             await _loop(run, state)
     except GuardError as exc:
-        store.finish_session(session, "error", exc.code, "")
+        store.finish_session(run.session, "error", exc.code, "")
         raise
     assert state is not None
     return _finish(run, state)
@@ -308,7 +332,14 @@ async def _loop(run: _Run, state: _State) -> None:
         if state.stop is not None:
             return
         state.iteration += 1
+        before = state.plan
         await _step(run, state, state.iteration)
+        _count(state, before)
+
+
+def _count(state: _State, before: FlowPlan) -> None:
+    """Patience counts every try in a row that did not change the plan."""
+    state.since_gain = 0 if state.plan is not before else state.since_gain + 1
 
 
 def _reject(run: _Run, idx: int, code: str, reason: str) -> None:
@@ -412,7 +443,6 @@ async def _score_and_decide(
             reason="the cap was reached while scoring; the candidate was not accepted",
             usage=_usage_json(before, run.spent),
         )
-        state.since_gain += 1
         return
     standing = Standing(dev, validation)
     decision = decide(state.standing, standing, settings)
@@ -420,9 +450,6 @@ async def _score_and_decide(
     if decision.accepted:
         state.plan, state.standing = candidate, standing
         state.failures = _failure_views(run, candidate, dev_outcomes)
-        state.since_gain = 0
-    else:
-        state.since_gain += 1
 
 
 def _record(
@@ -464,3 +491,181 @@ def _finish(run: _Run, state: _State) -> ClimbReport:
         exploratory,
         " ".join(notes),
     )
+
+
+# --- resume and replay ------------------------------------------------------------------------
+
+
+def _usage_from_json(value: JsonValue) -> Spent:
+    if not isinstance(value, dict):
+        return Spent()
+    calls, tokens, usd = value.get("model_calls", 0), value.get("tokens", 0), value.get("usd", "0")
+    return Spent(
+        calls if isinstance(calls, int) else 0,
+        tokens if isinstance(tokens, int) else 0,
+        Decimal(str(usd)),
+    )
+
+
+def _runs_spent(store: EvalStore, session: str, step: int) -> Spent:
+    """What the case runs of one step cost, read from the ordinary run records."""
+    total = Spent()
+    for row in store.case_runs(session, step):
+        used = store.run(row.run_id).usage
+        total = total + _usage_from_json(
+            {"model_calls": used.get("model_calls", 0), "tokens": used.get("tokens", 0),
+             "usd": used.get("usd", "0")}
+        )  # fmt: skip
+    return total
+
+
+def _interrupt(store: EvalStore, session: str, row: StepRow, reason: str) -> None:
+    spent = _usage_from_json(row.usage) + _runs_spent(store, session, row.idx)
+    if row.state == "proposing":
+        spent = Spent(model_calls=1)
+    store.update_step(
+        session,
+        row.idx,
+        state="interrupted",
+        code="interrupted",
+        reason=reason,
+        usage=_usage_json(Spent(), spent),
+    )
+
+
+def _resume(
+    store: EvalStore,
+    workflow: Workflow,
+    suite: EvalSuite,
+    settings: ClimbSettings,
+    plan: FlowPlan,
+    options: EvalOptions,
+    proposer: Model,
+    session: str,
+) -> tuple[_Run, _State, StepRow | None]:
+    try:
+        record = store.session(session)
+    except KeyError:
+        raise _error("E_EVAL_SESSION", "resume", "there is no session with this id") from None
+    if session_digests(workflow, suite, plan) != record.digests:
+        message = "the suite, config or base plan changed since this session started"
+        raise _error("E_EVAL_CHANGED", "resume", message)
+    rows = store.eval_steps(session)
+    if not rows or rows[0].state not in ("baseline", "rejected"):
+        message = "the baseline never finished; start a new session"
+        raise _error("E_EVAL_SESSION", "resume", message)
+    for row in rows[1:]:
+        if row.state == "proposing":
+            _interrupt(store, session, row, "the proposer call was interrupted; it is not repeated")
+        elif row.state == "scoring" and any(
+            r.state == "started" for r in store.case_runs(session, row.idx)
+        ):
+            _interrupt(store, session, row, "a case run was started but not finished; not repeated")
+    rows = store.eval_steps(session)
+    run = _Run(
+        workflow, suite, settings, options, proposer, make_env(workflow, options),
+        store, session, plan, record.digests,
+    )  # fmt: skip
+    first = rows[0]
+    baseline = Standing(
+        split_from_json(first.dev),
+        None if first.validation is None else split_from_json(first.validation),
+    )
+    current, standing, accepted = plan, baseline, 0
+    spent = _usage_from_json(first.usage)
+    pending: StepRow | None = None
+    for row in rows[1:]:
+        if row.state in ("proposed", "scoring"):
+            pending = row
+            continue
+        spent = spent + _usage_from_json(row.usage)
+        if row.state == "accepted":
+            assert row.candidate_plan is not None
+            current = FlowPlan.model_validate_json(row.candidate_plan)
+            assert_only_tunables_changed(plan, current, run.tunables)
+            standing = Standing(
+                split_from_json(row.dev),
+                None if row.validation is None else split_from_json(row.validation),
+            )
+            accepted = row.idx
+    before = spent
+    if pending is not None:
+        spent = spent + _usage_from_json(pending.usage) + _runs_spent(store, session, pending.idx)
+    run.spent = spent
+    run.step_before = before
+    dev_ids = {case.id for case in suite.cases if case.split == "dev"}
+    outcomes = [
+        outcome_from_json(r.outcome)
+        for r in store.case_runs(session, accepted)
+        if r.state == "finished" and r.case in dev_ids
+    ]
+    failed = 0
+    for row in reversed(rows[1:]):
+        if row.code != "proposer_failed":
+            break
+        failed += 1
+    state = _State(
+        current,
+        standing,
+        _failure_views(run, current, outcomes),
+        since_gain=sum(1 for row in rows[1:] if row.idx > accepted and row is not pending),
+        proposer_failures=failed,
+        iteration=rows[-1].idx,
+        baseline=baseline,
+        stop="baseline_invalid" if first.code == "baseline_invalid" else None,
+    )
+    return run, state, pending
+
+
+async def _continue(run: _Run, state: _State, row: StepRow) -> None:
+    """Finish a step whose reply (or candidate) was saved, without asking the model again."""
+    matches = [t for t in run.tunables if tunable_id(t) == row.tunable]
+    if len(matches) != 1:
+        raise _error("E_EVAL_CHANGED", "resume", "a saved step names a field that is not tunable")
+    before = state.plan
+    if row.state == "proposed":
+        assert row.reply is not None
+        await _consider(run, state, row.idx, matches[0], row.reply, run.step_before)
+    else:
+        assert row.candidate_plan is not None
+        candidate = FlowPlan.model_validate_json(row.candidate_plan)
+        assert_only_tunables_changed(run.base_plan, candidate, run.tunables)
+        await _score_and_decide(run, state, row.idx, candidate, run.step_before)
+    _count(state, before)
+
+
+def replay(store: EvalStore, session: str, suite: EvalSuite) -> list[tuple[int, str, str]]:
+    """Recompute every score-based decision from the saved scores. No model is called.
+
+    Returns ``(step, recorded_code, recomputed_code)`` for each step that was decided by scores.
+    """
+    settings = suite.climb
+    if settings is None:
+        raise _error("E_EVAL_CLIMB", "climb", "the eval file has no climb section")
+    try:
+        store.session(session)
+    except KeyError:
+        raise _error("E_EVAL_SESSION", "replay", "there is no session with this id") from None
+    rows = store.eval_steps(session)
+    first = rows[0]
+    current = Standing(
+        split_from_json(first.dev),
+        None if first.validation is None else split_from_json(first.validation),
+    )
+    found: list[tuple[int, str, str]] = []
+    for row in rows[1:]:
+        if row.state not in ("accepted", "rejected") or row.dev is None:
+            continue
+        candidate = Standing(
+            split_from_json(row.dev),
+            None if row.validation is None else split_from_json(row.validation),
+        )
+        if row.validation is None and not settings.dev_only:
+            early = screen(current, candidate.dev)
+            again = early.code if early is not None else "not_rejected_at_screen"
+        else:
+            again = decide(current, candidate, settings).code
+        found.append((row.idx, row.code or "", again))
+        if again == "improved":
+            current = candidate
+    return found
