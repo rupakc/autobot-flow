@@ -260,7 +260,7 @@ def test_chunks_cover_every_position_with_overlap(pp: ModuleType) -> None:
     rng = random.Random(7)  # not periodic, so each chunk's offset can be found by searching
     data = "".join(rng.choice("ax é€\n") for _ in range(pp.CHUNK_BYTES * 2)).encode("utf-8")
     assert len(data) > 3 * pp.CHUNK_BYTES
-    chunks = pp.chunk_text(data)
+    chunks = [data[a:b] for a, b in pp.chunk_spans(data)]
     assert all(len(c) <= pp.CHUNK_BYTES for c in chunks)
     for chunk in chunks:
         chunk.decode("utf-8")  # no character is ever split
@@ -274,7 +274,7 @@ def test_chunks_cover_every_position_with_overlap(pp: ModuleType) -> None:
     for start in range(len(data) - window):
         assert any(a <= start and start + window <= b for a, b in spans), start
     assert spans[-1][1] == len(data)
-    assert pp.chunk_text(b"") == [b""] and pp.chunk_text(b"x") == [b"x"]
+    assert pp.chunk_spans(b"") == [(0, 0)] and pp.chunk_spans(b"x") == [(0, 1)]
 
 
 def test_a_token_is_found_at_positions_around_every_chunk_boundary(
@@ -738,6 +738,7 @@ def test_report_checks_reject_missing_extra_and_leaking_chunks(pp: ModuleType) -
             "EndLine": line,
             "EndColumn": 9,
             "RuleID": rule,
+            "Tags": [],
         }
 
     good = [finding("t/c0.txt", 5), finding("t/c1.txt", 7)]
@@ -1259,3 +1260,357 @@ def test_a_finding_on_a_chunk_that_starts_mid_line_keeps_its_position(
     _reviewed_repo(repo, git, text)
     code, out = secrets_only(prepush, repo)
     expect(code == 0 and "reviewed findings used: 1" in out, "position adjusted for the shift")
+
+
+# --- encoded findings: gitleaks gives all of them the position of their encoded block ------------
+
+
+def _encode(text: str, encoding: str) -> str:
+    data = text.encode()
+    return base64.b64encode(data).decode() if encoding == "base64" else data.hex()
+
+
+def _report(
+    pp: ModuleType, gitleaks_bin: Path, tmp_path: Path, text: str
+) -> dict[str, list[tuple[str, object, tuple[int, int, int, int]]]]:
+    """Rule, tags and original position of each real finding per chunk file (always redacted)."""
+    out, ignore, report = tmp_path / "objects", tmp_path / "ignore", tmp_path / "r.json"
+    out.mkdir()
+    ignore.mkdir()
+    manifest = pp.write_chunks(out, [("b" * 40, "blob", text.encode())])
+    done = subprocess.run(
+        [str(gitleaks_bin), "dir", "--redact", "--no-banner", "--ignore-gitleaks-allow",
+         "--exit-code", "2", "--report-format", "json", "--report-path", str(report),
+         "--gitleaks-ignore-path", str(ignore), str(out)],
+        capture_output=True, check=False, cwd=tmp_path,
+    )  # fmt: skip
+    expect(done.returncode == 2, "gitleaks found the fake tokens")
+    found: dict[str, list[tuple[str, object, tuple[int, int, int, int]]]] = {}
+    for f in json.loads(report.read_text(encoding="utf-8")):
+        expect(f["Secret"] == "REDACTED", "the report is redacted")
+        name = Path(os.path.relpath(os.path.realpath(f["File"]), os.path.realpath(out))).as_posix()
+        chunk = manifest[name]
+        if not (f["RuleID"] == pp.CANARY_RULE and f["StartLine"] == chunk.canary_line):
+            found.setdefault(name, []).append((f["RuleID"], f["Tags"], pp._position(chunk, f)))
+    return found
+
+
+PAIRS = [
+    pytest.param("github-pat", lambda: fake_token() + "\n", 5, id="tokens"),
+    pytest.param("nuget-config-password", _nuget, 1, id="nuget"),
+]
+
+
+@pytest.mark.parametrize("encoding", ["base64", "hex"])
+@pytest.mark.parametrize(("rule", "build", "files"), PAIRS)
+def test_gitleaks_gives_an_encoded_pair_one_position_and_tags_it(
+    pp: ModuleType,
+    gitleaks_bin: Path,
+    tmp_path: Path,
+    encoding: str,
+    rule: str,
+    build: Callable[[], str],
+    files: int,
+) -> None:
+    """The fact the counting rule rests on: only the tags and the repeat show these are two."""
+    found = _report(pp, gitleaks_bin, tmp_path, f"x {_encode(build() + build(), encoding)}\n")
+    assert len(found) == files  # a path rule reports under one of the five names only
+    for findings in found.values():
+        assert len(findings) == 2 and len({position for _, _, position in findings}) == 1
+        assert all(r == rule and tags[0] == f"decoded:{encoding}" for r, tags, _ in findings)
+
+
+@pytest.mark.parametrize("count", [1, 2, 10])
+@pytest.mark.parametrize("encoding", ["base64", "hex"])
+@pytest.mark.parametrize(("rule", "build", "files"), PAIRS)
+def test_an_encoded_pair_is_never_excused(
+    prepush: Prepush,
+    repo: Path,
+    git: Git,
+    encoding: str,
+    rule: str,
+    build: Callable[[], str],
+    files: int,
+    count: int,
+) -> None:
+    text = f"x {_encode(build() + build(), encoding)}\n"
+    _reviewed_repo(repo, git, text, rule=rule, count=count)
+    code, out = secrets_only(prepush, repo)
+    expect(code == 1 and rule in out, "no count can excuse encoded findings")
+    expect("cannot be counted" in out, "the message says why")
+
+
+def test_one_encoded_finding_and_a_plain_one_beside_it_are_never_excused(
+    prepush: Prepush, repo: Path, git: Git
+) -> None:
+    text = f"{_nuget()}x {_encode(_nuget(), 'base64')}\n"
+    for count in (1, 2):
+        _reviewed_repo(repo, git, text, count=count)
+        code, out = secrets_only(prepush, repo)
+        expect(code == 1 and "nuget-config-password" in out, "a decoded finding blocks the rule")
+
+
+def _split_pair() -> str:
+    """Two generic keys in one encoded block inside the overlap of two chunks, on one long line.
+
+    gitleaks drops a generic finding when a specific finding on the same line contains its secret.
+    Each chunk holds only one of the two full tokens, so each chunk reports only the OTHER key."""
+    first, second = fake_token(), fake_token()
+    block = _encode(f'api_key = "{first[6:]}"\napi_key = "{second[6:]}"\n', "base64")
+    head = f" {first} " + ". " * 20_000
+    return f"{head[:40_000]} {block} " + ". " * 8_000 + f" {second} \n"
+
+
+def test_chunks_can_report_different_encoded_secrets_at_one_position(
+    pp: ModuleType, gitleaks_bin: Path, tmp_path: Path, prepush: Prepush, repo: Path, git: Git
+) -> None:
+    """Why the highest count in any one file is not safe: it is 1 here, and there are 2 secrets."""
+    text = _split_pair()
+    found = _report(pp, gitleaks_bin, tmp_path, text)
+    generic = {n: [p for r, _, p in fs if r == "generic-api-key"] for n, fs in found.items()}
+    assert len(generic) == 10 and all(len(places) == 1 for places in generic.values())
+    assert len({places[0] for places in generic.values()}) == 1  # one position in both chunks
+    block = next(word for word in text.split() if len(word) > 60)
+    alone = tmp_path / "alone"
+    alone.mkdir()
+    for findings in _report(pp, gitleaks_bin, alone, f"x {block}\n").values():
+        assert [r for r, _, _ in findings] == ["generic-api-key"] * 2  # really two secrets
+    blob = _reviewed_repo(repo, git, text, rule="generic-api-key")
+    entries = _entry(blob, "generic-api-key") + _entry(blob, "github-pat", 2)
+    add(repo, git, pp_REVIEWED, entries, "approve the specific findings too")
+    code, out = secrets_only(prepush, repo)
+    expect(code == 1 and "generic-api-key" in out, "two secrets are never counted as one")
+
+
+def test_two_passwords_on_one_line_are_one_whole_match(
+    pp: ModuleType, gitleaks_bin: Path, tmp_path: Path, prepush: Prepush, repo: Path, git: Git
+) -> None:
+    """gitleaks' own rule matches from the first to the last, so reviewers inspect all of it."""
+    text = _nuget().rstrip("\n") + " " + _nuget()
+    ((_, findings),) = _report(pp, gitleaks_bin, tmp_path, text).items()
+    ((_, tags, (line, start, end_line, end)),) = findings
+    assert tags == [] and line == end_line == 1
+    assert end - start > len(text) - 10  # the one match covers both passwords
+    _reviewed_repo(repo, git, text)
+    code, out = secrets_only(prepush, repo)
+    expect(code == 0 and "reviewed findings used: 1" in out, "documented: one match")
+
+
+def _finding(name: str, line: int, column: int = 2, **changes: object) -> dict[str, object]:
+    place = {"StartLine": line, "StartColumn": column, "EndLine": line, "EndColumn": 30}
+    return {"File": f"/x/{name}", **place, "RuleID": "some-rule", "Tags": [], **changes}
+
+
+@pytest.mark.parametrize(
+    ("findings", "excused"),
+    [
+        ([("a", 3, 2, [])], True),
+        ([("a", 3, 2, []), ("b", 3, 2, [])], True),  # one match seen under two names
+        ([("a", 3, 2, []), ("a", 3, 2, [])], False),  # repeated in one file
+        ([("a", 3, 2, []), ("b", 3, 2, ["decoded:hex"])], False),  # decoded under one name only
+        ([("a", 3, 2, None)], False),  # no tag list: cannot tell
+        ([("a", 2, 1, [])], False),  # starts on the line feed we added, not on real text
+        ([("a", 1, 5, [])], False),  # starts in the header we added
+    ],
+    ids=["plain", "two-names", "repeat", "one-name-decoded", "no-tags", "line-feed", "header"],
+)
+def test_only_plain_findings_at_provable_positions_are_excused(
+    pp: ModuleType, findings: list[tuple[str, int, int, object]], excused: bool
+) -> None:
+    blob = "a" * 40
+    manifest = {name: pp.Chunk(blob, 9, 10) for name in ("a", "b")}
+    report = [_finding(n, 9, RuleID=pp.CANARY_RULE) for n in manifest]
+    report += [_finding(n, line, col, Tags=tags) for n, line, col, tags in findings]
+    reviewed = {(blob, "some-rule"): 1}
+    if excused:
+        assert pp.check_report(Path("/x"), manifest, report, reviewed) == 1
+    else:
+        with pytest.raises(pp.PrepushError, match="cannot be counted"):
+            pp.check_report(Path("/x"), manifest, report, reviewed)
+
+
+def test_every_copy_of_a_chunk_ends_with_its_own_token(pp: ModuleType, tmp_path: Path) -> None:
+    manifest = pp.write_chunks(tmp_path, [("x" * 40, "blob", b"text\n")])
+    tokens = {(tmp_path / name).read_text(encoding="utf-8").splitlines()[-1] for name in manifest}
+    expect(len(tokens) == len(manifest) == 5, "five different tokens")
+
+
+def test_gitleaks_output_has_no_colour_codes_in_a_real_scan(
+    pp: ModuleType,
+    gitleaks_bin: Path,
+    prepush: Prepush,
+    repo: Path,
+    git: Git,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The scan reads gitleaks' byte count from its output, so the output must be plain."""
+    add(repo, git, "a.txt", "fine\n")
+    for key in ("CLICOLOR_FORCE", "FORCE_COLOR"):
+        monkeypatch.setenv(key, "1")
+    outputs: list[str] = []
+    real = subprocess.run
+
+    def record(command: list[str], *args: object, **kwargs: object) -> object:
+        done = real(command, *args, **kwargs)  # type: ignore[call-overload]
+        if str(command[0]) == str(gitleaks_bin):
+            outputs.append(done.stdout + done.stderr)
+        return done
+
+    monkeypatch.setattr(subprocess, "run", record)
+    code, _ = secrets_only(prepush, repo)
+    expect(code == 0 and len(outputs) == 1, "one real gitleaks run")
+    expect("scanned ~" in outputs[0] and "\x1b" not in outputs[0], "plain output")
+
+
+# --- exceptions and config come only from the scanned commits -----------------------------------
+
+
+def _main_without_the_entry(repo: Path, git: Git) -> str:
+    """main has a finding and no entry; returns the entry that would excuse it."""
+    add(repo, git, "case.txt", _nuget())
+    return _entry(git("rev-parse", "HEAD:case.txt"))
+
+
+def _hide(repo: Path, git: Git, how: str, name: str, text: str) -> None:
+    """Put a file in the working tree only, where `git status` does not show it."""
+    if how == "other-branch":
+        git("checkout", "-q", "-b", "work")
+        add(repo, git, name, text, "only on work")
+    elif how == "ignored":
+        (repo / ".git" / "info").mkdir(exist_ok=True)
+        (repo / ".git" / "info" / "exclude").write_text(f"{name}\n", encoding="utf-8")
+        (repo / name).write_text(text, encoding="utf-8")
+    else:
+        add(repo, git, name, "", "an empty committed file")
+        git("update-index", "--skip-worktree", name)
+        (repo / name).write_text(text, encoding="utf-8")
+
+
+@pytest.mark.parametrize("how", ["other-branch", "ignored", "skip-worktree"])
+def test_an_entry_that_is_not_in_the_pushed_commit_has_no_effect(
+    prepush: Prepush, repo: Path, git: Git, how: str
+) -> None:
+    _hide(repo, git, how, pp_REVIEWED, _main_without_the_entry(repo, git))
+    code, out = secrets_only(prepush, repo, "refs/heads/main")
+    expect(code == 1 and "nuget-config-password" in out, "only the pushed commit's entries count")
+
+
+def test_the_pushed_commits_entry_is_used_whatever_is_checked_out(
+    prepush: Prepush, repo: Path, git: Git
+) -> None:
+    _reviewed_repo(repo, git, _nuget())
+    git("tag", "-a", "v1", "-m", "release")
+    git("checkout", "-q", "-b", "work")
+    git("rm", "-q", pp_REVIEWED)
+    commit(git, "work has no entries")
+    for refs in ("refs/heads/main", "main v1"):
+        code, out = secrets_only(prepush, repo, refs)
+        expect(code == 0 and "reviewed findings used: 1" in out, "read from the pushed commits")
+    code, _ = secrets_only(prepush, repo, "work")
+    expect(code == 1, "work's own commit has no entry")
+
+
+@pytest.mark.parametrize("other", ["missing", "different"])
+def test_selected_refs_must_have_the_same_reviewed_file(
+    prepush: Prepush, repo: Path, git: Git, other: str
+) -> None:
+    blob = _reviewed_repo(repo, git, _nuget())
+    git("branch", "work")
+    git("checkout", "-q", "work")
+    git("rm", "-q", pp_REVIEWED)
+    if other == "different":
+        (repo / pp_REVIEWED).write_text(_entry(blob, reason="another reason"), encoding="utf-8")
+    commit(git, "change the entries")
+    git("checkout", "-q", "main")
+    for refs in ("main work", "work main"):
+        code, out = secrets_only(prepush, repo, refs)
+        expect(code == 1 and "same in every selected ref" in out, "the files differ")
+
+
+def test_moving_a_ref_cannot_change_which_reviewed_file_is_read(
+    pp: ModuleType, prepush: Prepush, repo: Path, git: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entry = _main_without_the_entry(repo, git)
+    scanned = git("rev-parse", "HEAD")
+    add(repo, git, pp_REVIEWED, entry, "unreviewed")
+    moved = git("rev-parse", "HEAD")
+    git("reset", "-q", "--hard", scanned)
+    real = pp.load_reviewed
+
+    def load_while_moved(*args: object) -> object:
+        git("reset", "-q", "--hard", moved)
+        try:
+            return real(*args)
+        finally:
+            git("reset", "-q", "--hard", scanned)
+
+    monkeypatch.setattr(pp, "load_reviewed", load_while_moved)
+    code, out = secrets_only(prepush, repo)
+    expect(code == 1 and "nuget-config-password" in out, "read from the ID resolved at the start")
+
+
+@pytest.mark.parametrize("mode", ["100755", "120000", "160000", "040000"])
+@pytest.mark.parametrize("name", [".gitleaks-reviewed.toml", ".gitleaks.toml"])
+def test_the_settings_files_must_be_regular_files(
+    prepush: Prepush, repo: Path, git: Git, mode: str, name: str
+) -> None:
+    add(repo, git, "a.txt", "")
+    blob, commit_id = git("rev-parse", "HEAD:a.txt"), git("rev-parse", "HEAD")
+    if mode == "040000":
+        git("update-index", "--add", "--cacheinfo", f"100644,{blob},{name}/inner")
+    else:
+        target = commit_id if mode == "160000" else blob
+        git("update-index", "--add", "--cacheinfo", f"{mode},{target},{name}")
+    tree = git("write-tree")
+    git("reset", "-q", "--hard")
+    git("update-ref", "refs/heads/odd", git("commit-tree", tree, "-m", "odd"))
+    code, out = secrets_only(prepush, repo, "odd")
+    expect(code == 1 and "regular file" in out, "only mode 100644 is accepted")
+
+
+def test_a_too_large_settings_file_fails(
+    pp: ModuleType, repo: Path, git: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    add(repo, git, pp_REVIEWED, "# " + "x" * 50 + "\n")
+    monkeypatch.setattr(pp, "MAX_OBJECT", 10)
+    with pytest.raises(pp.PrepushError, match="too large"):
+        pp.load_reviewed(repo, [git("rev-parse", "HEAD")])
+
+
+def test_a_weaker_config_in_the_working_tree_during_the_scan_has_no_effect(
+    pp: ModuleType, prepush: Prepush, repo: Path, git: Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The file was checked and then read again by gitleaks; it could change in between."""
+    token = fake_token()
+    good = "[extend]\nuseDefault = true\n"
+    add(repo, git, ".gitleaks.toml", good)
+    add(repo, git, "a.txt", f"{token}\n")
+    git("update-index", "--skip-worktree", ".gitleaks.toml")
+    real = pp.scan_objects
+
+    def weaken_then_scan(*args: object, **kwargs: object) -> object:
+        allow = f"[[allowlists]]\nregexes = ['{token}']\n"
+        (repo / ".gitleaks.toml").write_text(good + allow, encoding="utf-8")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(pp, "scan_objects", weaken_then_scan)
+    code, out = secrets_only(prepush, repo)
+    expect(leak_found(code, out, token), "the fixed config is used")
+
+
+def test_a_bad_config_in_a_pushed_commit_fails_whatever_is_checked_out(
+    prepush: Prepush, repo: Path, git: Git
+) -> None:
+    add(repo, git, "a.txt", "fine\n")
+    git("branch", "work")
+    add(repo, git, ".gitleaks.toml", "[extend]\nuseDefault = false\n")
+    git("checkout", "-q", "work")
+    code, out = secrets_only(prepush, repo, "main")
+    expect(code == 1 and "gitleaks config" in out, "the pushed commit's config is checked")
+    git("checkout", "-q", "main")
+    git("rm", "-q", ".gitleaks.toml")
+    add(repo, git, ".gitleaksignore", "x\n")
+    git("checkout", "-q", "work")
+    code, out = secrets_only(prepush, repo, "work main")
+    expect(code == 1 and ".gitleaksignore" in out, "and its ignore file, in any selected ref")

@@ -1,5 +1,5 @@
-# Extends the default gitleaks rules. There are no exceptions.
-# If one is ever needed it must name one exact fake test value, never a folder or a rule.
+# Extends the default gitleaks rules. There are no exceptions here, and scripts/prepush.py rejects
+# any. It scans with its own copy of these settings, not with this file.
 title = "autobot-flow"
 
 [extend]

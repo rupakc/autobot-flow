@@ -48,13 +48,15 @@ Then `scripts/prepush.py` resolves each ref once and gives the same object IDs t
    pinned gitleaks. Only five default rules have a path condition and these names satisfy four of
    them; the fifth, `pkcs12-file`, looks at the name only, so any path ending in `.p12` or `.pfx`
    (any case) fails the check. Every chunk file has a neutral first line and ends with a filler line
-   and a unique fake token. gitleaks must report exactly one finding for each fake token, so every
+   and its own fake token, different in all five copies. gitleaks must report exactly one finding for each fake token, so every
    chunk was read to its end under every name, and nothing else; its byte count must equal the
    size of the files written. In gitleaks 8.30.1 that count excludes files skipped by type, so it
    cannot prove content was read; the tokens do.
 
-`gitleaks:allow` comments are ignored and matches are redacted. `.gitleaksignore` and any
-`.gitleaks.toml` other than `extend = { useDefault = true }` are rejected. The history is not scanned
+`gitleaks:allow` comments are ignored and matches are redacted. gitleaks always runs with a fixed
+config written by the script (the default rules), never with a file from the repository. A pushed
+commit that has a `.gitleaksignore`, or a `.gitleaks.toml` other than
+`extend = { useDefault = true }`, is rejected too. The history is not scanned
 with `gitleaks git`: it hides renames and `-U0` context and counts commits differently from Git.
 At the end the refs are resolved again; any that moved fail the check. Only the IDs that were
 scanned are printed. Push exactly those, because a later check cannot cover a ref that moves
@@ -64,9 +66,16 @@ afterwards:
 
 For an annotated tag use the tag object's ID. The script never pushes. Refs that were not listed
 (other branches, tags) are not scanned, so do not push them. The first run downloads a pinned
-gitleaks release into `.tools/` and checks its SHA-256. Temporary download failures (timeouts, dropped
-connections, HTTP 408, 429, 5xx and the expired-link 618) are retried up to four times from the original
-release URL; 404, 401, 403 and a wrong checksum stop at once. The tests that use it fail (they never skip)
+gitleaks release into `.tools/` and checks its SHA-256 before the file gets its real name. Temporary
+failures (timeouts, dropped or unreachable connections, failed name lookups, truncated bodies, HTTP
+408, 429, 5xx and the expired-link 618) are tried up to four times in total, always from the original
+release URL. Other HTTP errors, certificate errors, local file errors, a download over 64 MiB, a
+redirect away from https and a wrong checksum stop at once. One 90-second deadline covers name
+lookups, connections, redirects, reading and waits; later data is never used. Each connection starts
+with at most the time left as its socket timeout, and each receive gets a new one. A name lookup
+ignores that timeout, and connecting to several addresses or a TLS handshake uses the value set at
+the start. They may continue in a background thread, but the script stops waiting for it at
+the deadline and drops its result. Checking and unpacking the file come after the deadline. The tests that use it fail (they never skip)
 if it cannot be obtained, also in `make check` and CI. `make check` and `make prepush` run pytest
 without `PYTEST_ADDOPTS` or `PYTEST_PLUGINS` so a leftover setting cannot skip tests.
 
@@ -74,9 +83,26 @@ without `PYTEST_ADDOPTS` or `PYTEST_PLUGINS` so a leftover setting cannot skip t
 
 `.gitleaks-reviewed.toml` lists confirmed false positives. Each entry names a full blob ID, one rule ID,
 the exact number of distinct findings in that blob and a reason; no values, paths, patterns or
-wildcards. Findings are counted once each by position in the original blob (overlapping chunks and
-the five names repeat them); two different findings are never merged because their positions
-differ. An entry applies only if blob, rule and count all match; otherwise every finding of that blob
+wildcards. The file is read from the commits being pushed, never from the working tree or index. It
+must be a regular file (mode 100644), and all the refs in one run must have the same file or all lack
+it. Without the file there are no exceptions.
+
+A plain finding's position gives the exact text it matched, so the copies from overlapping chunks and
+the five names count once. gitleaks also decodes text (base64, hex, percent and unicode escapes), and
+it gives every finding inside one encoded block the position of the whole block. Its redacted report
+cannot tell those apart, and two chunks can each report a different one. So **no entry can excuse a
+blob and rule that has a decoded finding**, a position repeated in one file, or a match that starts
+in the line the scan adds before each chunk. Change the file instead; if it is already in pushed
+history, ask the owner.
+
+**Inspect the whole match, not only the first value.** One match can hold several secrets: two NuGet
+passwords on one line are one finding, because the rule matches from the first to the last. Some
+alarms come from the five names: the Terraform rule (`hashicorp-tf-password`) also reads Python. It
+flags a variable called `password` that is set, with `=`, to the double-quoted word `changeme1`, or
+to a similar value of 8 to 20 characters. Build such test values from pieces when the test runs
+instead of adding an entry.
+
+An entry applies only if blob, rule and count all match; otherwise every finding of that blob
 and rule blocks, and so do other rules in the same blob. An entry whose blob is reachable but no
 longer has exactly that many findings is a stale entry and fails the check. Entries never apply to
 commit or tag objects, file or ref names or the fake tokens, never skip scanning a blob, and have no

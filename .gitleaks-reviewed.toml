@@ -2,6 +2,8 @@
 # An entry excuses findings only when the full blob ID, the exact rule ID and the exact number of
 # distinct findings in that blob all match; otherwise every finding of that blob and rule blocks.
 # It never applies to commit or tag objects, file or ref names, and never skips scanning a blob.
+# Findings in decoded text (base64, hex and so on) can never be excused. This file is read from the
+# commits being pushed. One finding can hold several secrets: inspect the whole match.
 # No secret values, paths, patterns or wildcards. The owner or controller must review every entry.
 
 [[finding]]
