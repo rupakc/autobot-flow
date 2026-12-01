@@ -15,6 +15,8 @@ from pydantic import JsonValue
 from autobot_flow.actions.tools import Tool
 from autobot_flow.adapters.base import Completion, Message
 from autobot_flow.app.runner import Event, Runner
+from autobot_flow.sandbox.runtime import SandboxRuntime
+from autobot_flow.sandbox.simulated import SimulatedSandbox
 from autobot_flow.spec.config import WorkflowConfig
 from autobot_flow.spec.flow import FlowPlan
 from autobot_flow.spec.values import Budget
@@ -36,6 +38,7 @@ class SimulationReport:
     blocked: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     errors: dict[str, str] = field(default_factory=dict)
+    sandbox: list[str] = field(default_factory=list)
 
 
 def _sample(schema: JsonValue, root: Mapping[str, Any]) -> JsonValue:
@@ -99,6 +102,7 @@ async def simulate(
     tools: Mapping[str, Tool],
     inputs: dict[str, JsonValue],
     on_event: Callable[[Event], None] = lambda event: None,
+    sandbox: SandboxRuntime | None = None,
 ) -> SimulationReport:
     """Run every step once, using the real rules, scheduler and store code."""
     events: list[Event] = []
@@ -130,6 +134,8 @@ async def simulate(
                 model_for=lambda key: _FakeModel(),
                 on_event=record,
                 review=False,
+                sandbox=sandbox or SimulatedSandbox(config.sandbox, Path(folder)),
+                root=Path(folder),
             )
             result = await runner.drive()
             if not result.waiting:
@@ -161,6 +167,12 @@ async def simulate(
         f"mcp.{server}: simulated from the pinned list; no server was started"
         for server in sorted(used)
     )
+    gaps = list(
+        dict.fromkeys(
+            f"{event.step}: {event.message}" for event in events if event.kind == "sandbox"
+        )
+    )
+    warnings.extend(gaps)
     return SimulationReport(
         result.status,
         [event.step for event in events if event.kind == "done"],
@@ -169,4 +181,5 @@ async def simulate(
         blocked,
         warnings,
         result.errors,
+        gaps,
     )

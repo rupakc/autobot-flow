@@ -14,12 +14,16 @@ from autobot_flow.actions.tools import Tool, collect, load_tools
 from autobot_flow.adapters.base import Model
 from autobot_flow.adapters.registry import create_model
 from autobot_flow.app.runner import Event, Runner, RunResult
+from autobot_flow.app.sandbox_check import SandboxReport, check_sandbox, sandbox_report
 from autobot_flow.app.simulate import SimulationReport, simulate
 from autobot_flow.authority.policy import Policy
 from autobot_flow.compiler.planner import PlanDraft, make_plan
+from autobot_flow.sandbox.capabilities import Platform
 from autobot_flow.sandbox.runtime import SandboxRuntime
+from autobot_flow.sandbox.simulated import SimulatedSandbox
 from autobot_flow.spec.config import WorkflowConfig, load_config
 from autobot_flow.spec.flow import FlowPlan, check_plan, plan_source
+from autobot_flow.spec.sandbox import SandboxConfig
 from autobot_flow.spec.values import FlowError, Problem, load_model
 from autobot_flow.store.runs import Item, RunRecord, RunStore
 
@@ -111,6 +115,7 @@ class Workflow:
                 message = f"two tools are named {mcp_tool.name!r}"
                 raise _error("E_TOOL", "tools", message)
             self.tools[mcp_tool.name] = mcp_tool
+        check_sandbox(config.sandbox, self.tools)
 
     @classmethod
     def from_file(cls, path: str | Path = "autobot.yaml", **options: Any) -> Workflow:
@@ -187,7 +192,15 @@ class Workflow:
         plan = plan or self.load_plan()
         self.check(plan)
         example: dict[str, JsonValue] = {name: f"example {name}" for name in self.config.inputs}
-        return await simulate(self.config, plan, self.tools, example, self.on_event)
+        # A simulation never uses the real sandbox, even if one was passed in for runs.
+        sandbox = SimulatedSandbox(self.config.sandbox, self.root)
+        return await simulate(
+            self.config, plan, self.tools, example, self.on_event, sandbox=sandbox
+        )
+
+    def sandbox_report(self, platform: Platform | None = None) -> SandboxReport:
+        """What each sandbox backend can do on this machine and what each command tool gets."""
+        return sandbox_report(self.config.sandbox, self.tools, self.root, platform)
 
     async def arun(
         self, inputs: Mapping[str, JsonValue] | None = None, plan: FlowPlan | None = None
@@ -213,7 +226,9 @@ class Workflow:
         config = load_model(WorkflowConfig, record.config.encode())
         plan = load_model(FlowPlan, record.plan.encode())
         saved = Workflow(
-            config.model_copy(update={"tools": [], "mcp": {}}), root=self.root, models=self._models
+            config.model_copy(update={"tools": [], "mcp": {}, "sandbox": SandboxConfig()}),
+            root=self.root,
+            models=self._models,
         )
         # Keep this run's own Python/file tools; rebuild its MCP tools from the saved config, so a
         # resumed run uses the servers, facts and pins it started with, not the ones in effect now.
