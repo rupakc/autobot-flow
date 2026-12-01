@@ -14,17 +14,17 @@ from pydantic import JsonValue
 from autobot_flow.actions.knowledge import build_knowledge_tool
 from autobot_flow.actions.tools import Tool, collect, load_tools
 from autobot_flow.adapters.base import Model
+from autobot_flow.adapters.embeddings import create_embedder
 from autobot_flow.adapters.registry import create_model
 from autobot_flow.app.runner import Event, Runner, RunResult
 from autobot_flow.app.simulate import SimulationReport, simulate
 from autobot_flow.authority.policy import Policy
 from autobot_flow.compiler.planner import PlanDraft, make_plan
-from autobot_flow.retrieval.dense import Embedder, HashingEmbedder
 from autobot_flow.retrieval.sources import scan_source
 from autobot_flow.retrieval.types import RetrievalError
 from autobot_flow.spec.config import WorkflowConfig, load_config
 from autobot_flow.spec.flow import FlowPlan, check_plan, plan_source
-from autobot_flow.spec.knowledge import RETRIEVE_TOOL, EmbedderConfig
+from autobot_flow.spec.knowledge import RETRIEVE_TOOL
 from autobot_flow.spec.values import FlowError, Problem, load_model
 from autobot_flow.store.runs import IndexRecord, Item, RunRecord, RunStore
 
@@ -40,13 +40,6 @@ T = TypeVar("T")
 
 def _error(code: str, path: str, message: str) -> FlowError:
     return FlowError((Problem(code, path, message),))
-
-
-def _local_embedders(config: EmbedderConfig) -> Embedder:
-    """Embedders that need nothing installed. Other providers arrive with their adapters."""
-    if config.provider == "hashing":
-        return HashingEmbedder(config.dimensions or 256)
-    raise RetrievalError(f"the {config.provider!r} embedder isn't available yet")
 
 
 def _sdk_connector(
@@ -126,7 +119,7 @@ class Workflow:
                 message = f"{RETRIEVE_TOOL!r} is built in when knowledge is set; rename your tool"
                 raise _error("E_TOOL", "tools", message)
             self.tools[RETRIEVE_TOOL] = build_knowledge_tool(
-                config.knowledge, self.root, _local_embedders
+                config.knowledge, self.root, create_embedder
             )
 
     @classmethod
@@ -261,7 +254,7 @@ class Workflow:
         }
         if config.knowledge:  # the saved sources, not the current ones
             tools[RETRIEVE_TOOL] = build_knowledge_tool(
-                config.knowledge, self.root, _local_embedders
+                config.knowledge, self.root, create_embedder
             )
         hub: McpHub | None = None
         if config.mcp:
