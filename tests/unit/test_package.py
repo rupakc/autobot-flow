@@ -43,7 +43,7 @@ def test_test_tools_are_only_in_the_dev_group() -> None:
 
 
 def test_version_matches_metadata() -> None:
-    assert autobot_flow.__version__ == "0.2.0"
+    assert autobot_flow.__version__ == "0.2.1"
     assert metadata.version("autobot-flow") == autobot_flow.__version__
 
 

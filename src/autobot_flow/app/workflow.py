@@ -173,6 +173,7 @@ class Workflow:
             tools=self.tools,
             model_for=saved._model,
             on_event=self.on_event,
+            reviewer="reviewer" if "reviewer" in saved._model_keys() else "default",
         )
         return await runner.drive()
 

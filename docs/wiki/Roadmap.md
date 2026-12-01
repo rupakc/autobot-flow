@@ -6,6 +6,7 @@ We release small updates often. These plans may change, and there are no fixed d
 
 - **0.1.0:** planning, simulation, parallel runs, recovery, autonomy rules, limits, AI review, the command-line tool and the Python API.
 - **0.2.0:** Perplexity and OpenCode connections, tested with a fake server and a fake command.
+- **0.2.1:** a fix for reviewer models set only in Python, plus the website and wiki.
 
 ## Next
 

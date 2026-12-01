@@ -3,7 +3,7 @@
 You need Python 3.11 or newer. autobot-flow isn't on PyPI yet, so install it from GitHub:
 
 ```sh
-pip install https://github.com/rupakc/autobot-flow/releases/download/v0.2.0/autobot_flow-0.2.0-py3-none-any.whl
+pip install https://github.com/rupakc/autobot-flow/releases/download/v0.2.1/autobot_flow-0.2.1-py3-none-any.whl
 ```
 
 ## Try the example

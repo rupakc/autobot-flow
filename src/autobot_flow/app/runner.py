@@ -62,6 +62,7 @@ class Runner:
         model_for: Callable[[str], Model],
         on_event: Callable[[Event], None] = lambda event: None,
         review: bool = True,
+        reviewer: str = "default",
     ) -> None:
         self.run_id = run_id
         self.store = store
@@ -71,6 +72,7 @@ class Runner:
         self.model_for = model_for
         self.on_event = on_event
         self.review = review
+        self.reviewer = reviewer
         self.policy = Policy(config)
         self.agents = {agent.name: agent for agent in plan.agents}
         self.record = store.run(run_id)
@@ -244,9 +246,8 @@ class Runner:
             "enough evidence. Reply with exactly one JSON object, with one result for each "
             'criterion in the same order: {"results": [{"passed": true, "reason": "..."}]}'
         )
-        key = "reviewer" if "reviewer" in self.config.models else "default"
         text = await self.complete(
-            key,
+            self.reviewer,
             [Message("system", system), Message("user", json.dumps(request, ensure_ascii=False))],
         )
         try:

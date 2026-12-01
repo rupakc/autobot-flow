@@ -5,6 +5,10 @@ before 1.0.
 
 ## Unreleased
 
+## 0.2.1 - 2026-12-01
+
+- **Fixed:** a `reviewer` model passed only from Python is now used for the AI review. Before, the
+  `default` model was used instead.
 - **Docs:** added an interactive website, developer docs, a wiki and a comparison with links to its
   sources.
 

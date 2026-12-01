@@ -41,7 +41,7 @@ print(result.status, result.output, result.review, result.errors, result.usage)
 
 An answer that isn't allowed raises `ValueError`.
 
-**To use a separate reviewer, add `reviewer` to `models` in your config.** In 0.2.0, if you only pass it in Python, the `default` model does the review instead.
+To use a separate reviewer, pass `reviewer` in `models`, or add it to `models` in your config. This needs 0.2.1 or newer if you only pass it in Python. Older versions use `default` instead.
 
 ## Async code
 

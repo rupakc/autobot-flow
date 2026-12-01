@@ -285,6 +285,16 @@ def test_review(tmp_path: Path, reply: str, passed: bool | None) -> None:
     assert (result.review[0]["criterion"], result.review[0]["passed"]) == ("It is right", passed)
 
 
+def test_reviewer_passed_from_python_reviews_the_result(tmp_path: Path) -> None:
+    worker = Script([final("x")])
+    reviewer = Script(['{"results": [{"passed": true, "reason": "ok"}]}'])
+    config = WorkflowConfig(goal="Test", evaluation=["It is right"])
+    models = {"default": worker, "reviewer": reviewer}
+    result = Workflow(config, root=tmp_path, models=models).run(plan=make_plan(config, []))
+    assert (len(worker.calls), len(reviewer.calls)) == (1, 1)
+    assert result.review[0]["passed"] is True
+
+
 def test_reviewer_sees_the_tool_results(tmp_path: Path) -> None:
     @tool(effect="read")
     def look() -> str:

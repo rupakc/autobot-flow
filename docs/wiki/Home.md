@@ -2,7 +2,7 @@
 
 **Describe a workflow in plain text. A team of AI agents plans it and runs it, and you decide what they can do on their own.**
 
-This wiki covers version 0.2.0, an early release. Config files and the Python API may change before 1.0. To try the interactive demos, visit the [project site](https://rupakc.github.io/autobot-flow/).
+This wiki covers version 0.2.1, an early release. Config files and the Python API may change before 1.0. To try the interactive demos, visit the [project site](https://rupakc.github.io/autobot-flow/).
 
 ## Start here
 
