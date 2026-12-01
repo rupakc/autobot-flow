@@ -15,6 +15,7 @@ from typing import Any, TypeVar, cast, get_type_hints, overload
 from pydantic import BaseModel, ConfigDict, JsonValue, create_model
 from pydantic_core import to_jsonable_python
 
+from autobot_flow.sandbox.template import CommandTemplate
 from autobot_flow.spec.flow import Effect, Risk
 from autobot_flow.spec.schemas import argument_problems
 from autobot_flow.spec.values import FlowError, Problem
@@ -65,6 +66,7 @@ class Tool:
     function: Callable[..., Any]
     json_schema: dict[str, JsonValue] | None = None
     origin: str = "python"
+    command: CommandTemplate | None = None
 
     @property
     def schema(self) -> dict[str, JsonValue]:
@@ -80,6 +82,8 @@ class Tool:
         return cast("dict[str, JsonValue]", model.model_dump(mode="json"))
 
     async def call(self, arguments: dict[str, JsonValue]) -> JsonValue:
+        if self.command is not None:
+            raise RuntimeError("this tool runs through the sandbox, not by a direct call")
         if self.json_schema is not None:
             return cast("JsonValue", to_jsonable_python(await self.function(**arguments)))
         model = self.arguments.model_validate(arguments)
@@ -114,7 +118,13 @@ def tool(
     return mark if function is None else mark(function)
 
 
-def _build(function: Callable[..., Any], name: str, effect: Effect, risk: Risk) -> Tool:
+def _build(
+    function: Callable[..., Any],
+    name: str,
+    effect: Effect,
+    risk: Risk,
+    command: CommandTemplate | None = None,
+) -> Tool:
     hints = get_type_hints(function, include_extras=True)
     fields: dict[str, Any] = {}
     for key, parameter in inspect.signature(function).parameters.items():
@@ -129,7 +139,11 @@ def _build(function: Callable[..., Any], name: str, effect: Effect, risk: Risk) 
     arguments = create_model(
         f"{name}_arguments", __config__=ConfigDict(extra="forbid", strict=False), **fields
     )
-    return Tool(name, inspect.getdoc(function) or name, effect, risk, arguments, function)
+    if command is not None:
+        command.validate(fields)
+    return Tool(
+        name, inspect.getdoc(function) or name, effect, risk, arguments, function, command=command
+    )
 
 
 def collect(functions: Iterable[Callable[..., Any]]) -> dict[str, Tool]:
