@@ -2,7 +2,7 @@
 
 **Describe a workflow in plain text. A team of AI agents plans it and runs it, and you decide what they can do on their own.**
 
-This wiki covers version 0.5.0, an early release. Config files and the Python API may change before 1.0. To try the interactive demos, visit the [project site](https://rupakc.github.io/autobot-flow/).
+This wiki covers version 0.6.0, an early release. Config files and the Python API may change before 1.0. To try the interactive demos, visit the [project site](https://rupakc.github.io/autobot-flow/).
 
 ## Start here
 
@@ -14,6 +14,7 @@ This wiki covers version 0.5.0, an early release. Config files and the Python AP
 | Understand how it works | [Architecture](Architecture) and [Algorithms](Algorithms) |
 | Let agents search documents | [Document search](Retrieval) |
 | Run command or code tools with limits | [Sandbox](Sandbox) |
+| Score a workflow and search for a better plan | [Evals](Evals) |
 | Handle approvals, crashes and unknown results | [Runs and recovery](Runs-and-Recovery) |
 | Add it to a project | [Python API](Python-API), [Command line](Command-Line) and [Extending](Extending) |
 | See how it compares | [Comparison](Comparison) |
@@ -38,6 +39,8 @@ Models suggest what to do. Ordinary code checks it, decides whether it's allowed
 
 **Also available:** a sandbox for command and code tools. They run as child processes under limits, with a throwaway working directory and a scrubbed environment. It is a resource and accident guard, not a security boundary. See [Sandbox](Sandbox).
 
-**Not available yet:** adapters for other agent frameworks, cloud deployment and automatic improvement from evals. See the [roadmap](Roadmap).
+**Also available:** evals and hill climbing. Score the saved plan against cases in `autobot.evals.yaml`, and search plan text you mark as tunable. The search is a local search that can get stuck, a failed run scores 0, and it only writes a proposal that you adopt yourself. See [Evals](Evals).
+
+**Not available yet:** adapters for other agent frameworks and cloud deployment. See the [roadmap](Roadmap).
 
 **Tested with real services:** only Claude Code. The other model connections have been tested with fake servers or commands. See [Models](Models).

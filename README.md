@@ -11,15 +11,15 @@ Progress is saved, so a run can pause for your approval and continue later.
 [Wiki](https://github.com/rupakc/autobot-flow/wiki) |
 [Comparison](https://github.com/rupakc/autobot-flow/wiki/Comparison)
 
-> This is an early release (0.5.0). Config files and the Python API may change before 1.0.
+> This is an early release (0.6.0). Config files and the Python API may change before 1.0.
 
 ## Install
 
 You need Python 3.11 or newer. Install the wheel from the
-[v0.5.0 release](https://github.com/rupakc/autobot-flow/releases/tag/v0.5.0):
+[v0.6.0 release](https://github.com/rupakc/autobot-flow/releases/tag/v0.6.0):
 
 ```
-pip install https://github.com/rupakc/autobot-flow/releases/download/v0.5.0/autobot_flow-0.5.0-py3-none-any.whl
+pip install https://github.com/rupakc/autobot-flow/releases/download/v0.6.0/autobot_flow-0.6.0-py3-none-any.whl
 ```
 
 It isn't on PyPI yet.
@@ -199,10 +199,21 @@ not enforced (`autobot-flow sandbox` shows them). The default is a resource and 
 security boundary. An optional Docker/Podman backend reduces risk but doesn't guarantee isolation.
 See the [Sandbox wiki page](https://github.com/rupakc/autobot-flow/wiki/Sandbox).
 
+## Evals and hill climbing
+
+Write test cases in a separate `autobot.evals.yaml` and score the saved plan with
+`autobot-flow eval` (deterministic checks, exact fractions, dev/validation/holdout splits, and
+simulation with fake models and tools). `autobot-flow improve` runs a bounded, recorded, resumable
+greedy hill climb over plan text you list as tunable (agent instructions, a step's task, or an agent's
+model from options you give). The proposer can never change rules, tools, budgets, graders or the
+tunable list. Hill climbing is a local search: it can stop at a local optimum and miss better plans.
+A run that fails scores 0, which is a known limitation (a provider error counts against a
+candidate). `improve` only writes a proposal; `autobot-flow adopt SESSION` is the one command that
+replaces the saved plan. See the [Evals wiki page](https://github.com/rupakc/autobot-flow/wiki/Evals).
+
 ## What's next
 
-Adapters for agent frameworks, cloud deployment,
-and evals that help improve workflows. See the [first release plan](docs/mvp/v0.1.0.md) and the
+Adapters for agent frameworks and cloud deployment. See the [first release plan](docs/mvp/v0.1.0.md) and the
 [full design](docs/superpowers/specs/2026-11-30-autobot-flow-design.md).
 
 ## Contribute

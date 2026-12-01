@@ -10,12 +10,12 @@ We release small updates often. These plans may change, and there are no fixed d
 - **0.3.0:** MCP tools (optional extra `autobot-flow[mcp]`). Tested with a fake connection and a local test server, not with any third-party server. See [MCP tools](MCP).
 - **0.4.0:** document search (retrieval). A built-in `retrieve` tool searches files in the workflow folder; the default is BM25 word matching with no new dependency, with optional embedding backends (`autobot-flow[retrieval-local]` for a local model). Tested with made-up documents and stand-in embedders, not a real embedding server. See [Document search](Retrieval).
 - **0.5.0:** a sandbox for command and code tools. They run as child processes under limits (time, CPU, file size, open files, output, and memory on Linux), with a throwaway working directory, a scrubbed environment and confined path arguments. It is a resource and accident guard, not a security boundary. Optional Docker/Podman backend. See [Sandbox](Sandbox).
+- **0.6.0:** evals and hill climbing. Cases live in a separate `autobot.evals.yaml`; `autobot-flow eval` scores the saved plan and `autobot-flow improve` runs a bounded greedy hill climb over plan fields the author lists as tunable. It never changes rules, tools, limits or graders. It is a local search that can get stuck, a failed run scores 0 (a known limitation), and it only writes a proposal that `adopt` applies. Tested with scripted and fake models, not a real provider. See [Evals](Evals).
 
 ## Later
 
 - Adapters for other agent frameworks
 - Cloud deployment
-- Evals that help improve workflows
 - Publishing on PyPI
 - More tests with real model services
 

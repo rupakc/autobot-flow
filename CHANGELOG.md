@@ -5,6 +5,12 @@ before 1.0.
 
 ## Unreleased
 
+## 0.6.0 - 2026-12-01
+
+- **Added:** evals. Write cases in a separate `autobot.evals.yaml` and score the saved plan with `autobot-flow eval` (deterministic checks, exact fractions, dev/validation/holdout splits, simulation with fake models and tools).
+- **Added:** `autobot-flow improve`, a bounded, recorded, resumable greedy hill climb over plan fields the author lists as tunable (agent instructions, a step's task, an agent's model from listed options). The proposer can never change rules, policy, tools, limits or graders. Hill climbing is a local search: it can stop at a local optimum and miss better plans. A run that fails scores 0, so a provider error counts against a candidate; this is a known limitation. Nothing is adopted automatically: `autobot-flow adopt SESSION` is the only command that replaces the saved plan. No new dependency.
+- **Note:** evals and the hill climb were tested with scripted and fake models, not with a real provider run.
+
 ## 0.5.0 - 2026-12-01
 
 - **Added:** command tools and code tools (`command_tool`, `code_tool`) that run as child processes under limits, with a throwaway working directory, a scrubbed environment, confined path arguments and a kill-on-limit rule; new `autobot-flow sandbox` report command and `sandbox:` config section. The default sandbox is a resource and accident guard, not a security boundary; limits the system can't enforce are reported as not enforced. Optional Docker/Podman backend for stronger separation (it reduces risk and does not guarantee isolation). Plain `@tool` functions are still not sandboxed. No new dependency.

@@ -186,6 +186,6 @@ def test_version_and_public_names() -> None:
         text=True,
         check=True,
     )
-    assert shown.stdout.strip() == autobot_flow.__version__ == "0.5.0"
+    assert shown.stdout.strip() == autobot_flow.__version__ == "0.6.0"
     with pytest.raises(AttributeError):
         autobot_flow.nothing  # noqa: B018

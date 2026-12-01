@@ -6,7 +6,7 @@ We read the official pages linked below on 1 December 2026. We didn't test the o
 
 On the pages we read, we didn't find another tool that combines all four of these: an editable plan made from your goal, a full rehearsal without calling models or tools, rules that ask you by default, and no automatic repeats when a change's result is unknown. That doesn't prove there isn't one. Some of these tools already have one or more of these features.
 
-| Question | autobot-flow 0.5.0 |
+| Question | autobot-flow 0.6.0 |
 |---|---|
 | Can it turn a written goal into a plan you can edit? | Yes. A model writes the plan and code checks it. You can review and edit it in autobot.plan.json before anything runs. |
 | Can you rehearse the whole workflow without calling models or tools? | Yes. It uses fake models and tool functions, but the real rules, step order and saving code. It shows what would ask you or be blocked. |

@@ -102,7 +102,7 @@ async def _fake_tool(**_: Any) -> dict[str, bool]:
 
 
 def fake_tools(tools: Mapping[str, Tool]) -> dict[str, Tool]:
-    """The same tools, with their schemas, but each runs its own simulation or ``{"simulated": True}``."""
+    """The same tools, and schemas, each running its own simulation or ``{"simulated": True}``."""
     return {
         name: replace(tool, function=tool.simulated or _fake_tool, contextual=False)
         for name, tool in tools.items()
