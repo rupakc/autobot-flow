@@ -6,15 +6,15 @@ You write a goal. autobot-flow works out which agents and steps it needs, lets y
 without calling a model, and then runs it. Steps that don't depend on each other run in parallel.
 Progress is saved, so a run can pause for your approval and continue later.
 
-> This is an early release (0.1.0). Config files and the Python API may change before 1.0.
+> This is an early release (0.2.0). Config files and the Python API may change before 1.0.
 
 ## Install
 
 You need Python 3.11 or newer. Install the wheel from the
-[v0.1.0 release](https://github.com/rupakc/autobot-flow/releases/tag/v0.1.0):
+[v0.2.0 release](https://github.com/rupakc/autobot-flow/releases/tag/v0.2.0):
 
 ```
-pip install https://github.com/rupakc/autobot-flow/releases/download/v0.1.0/autobot_flow-0.1.0-py3-none-any.whl
+pip install https://github.com/rupakc/autobot-flow/releases/download/v0.2.0/autobot_flow-0.2.0-py3-none-any.whl
 ```
 
 It isn't on PyPI yet.

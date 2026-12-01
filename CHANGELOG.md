@@ -5,6 +5,10 @@ before 1.0.
 
 ## Unreleased
 
+## 0.2.0 - 2026-12-01
+
+Two more ways to connect a model.
+
 - **Models:** added `perplexity` (the Agent API, `PERPLEXITY_API_KEY`) and `opencode` (the `opencode`
   command, with every tool denied). Both are tested with a fake server or fake command only.
 
