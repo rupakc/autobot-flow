@@ -94,6 +94,20 @@ def test_facts_apply_and_conflicts_resolve_to_the_safer_value() -> None:
     assert by["mcp.s.put_x"] == ("change", "low")
 
 
+def test_conflicting_risk_facts_resolve_to_high_and_effect_only_keeps_high_risk() -> None:
+    config, catalog = make(
+        [pinned("audit_x"), pinned("look")],
+        facts={
+            "audit_*": {"risk": "high"},
+            "*_x": {"risk": "low"},
+            "look": {"effect": "read"},
+        },
+    )
+    by = {t.name: (t.effect, t.risk) for t in build_tools(config, catalog, FakeHub())}
+    assert by["mcp.s.audit_x"] == ("change", "high")
+    assert by["mcp.s.look"] == ("read", "high")
+
+
 def test_description_is_labelled_cleaned_and_cut() -> None:
     config, catalog = make([pinned("t", description="hi\x00\x1b[31m\ta\nb" + "x" * 5000)])
     [t] = build_tools(config, catalog, FakeHub())

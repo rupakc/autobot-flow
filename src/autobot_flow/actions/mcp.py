@@ -112,7 +112,7 @@ _DESCRIPTION_LIMIT = 1000
 
 
 def _clean(text: str) -> str:
-    """Drop control characters (keeping newline and tab) and cut to the length limit."""
+    """Drop non-printing and format characters (keeping newline and tab); cut to the limit."""
     kept = "".join(
         ch for ch in text if ch in "\n\t" or not unicodedata.category(ch).startswith("C")
     )
