@@ -164,7 +164,7 @@ so you can mix models in one workflow.
 
 ## What's next
 
-Perplexity and OpenCode, then MCP, retrieval (RAG), adapters for agent frameworks, a sandbox for generated tools, cloud deployment,
+MCP, retrieval (RAG), adapters for agent frameworks, a sandbox for generated tools, cloud deployment,
 and evals that help improve workflows. See the [first release plan](docs/mvp/v0.1.0.md) and the
 [full design](docs/superpowers/specs/2026-11-30-autobot-flow-design.md).
 

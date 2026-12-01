@@ -9,7 +9,7 @@ from typing import Literal
 
 from autobot_flow.adapters.base import Model, ModelError
 from autobot_flow.adapters.commands import COMMANDS, CommandModel
-from autobot_flow.adapters.http import AnthropicModel, OpenAICompatModel
+from autobot_flow.adapters.http import AnthropicModel, OpenAICompatModel, PerplexityModel
 
 __all__ = ["ProviderStatus", "available", "create_model"]
 
@@ -45,10 +45,9 @@ _APIS: dict[str, _Api] = {
     "qwen": _Api(None, "DASHSCOPE_API_KEY", True, True),
     "openai-compatible": _Api(None, API_KEY_VAR, False, False),
 }
-_UNAVAILABLE = {
-    "perplexity": "unavailable: its chat completions API is documented to end on 2026-09-27 "
-    "and the replacement is not OpenAI-compatible (see docs/models.md)",
-    "opencode": "unavailable: not supported yet (see docs/models.md)",
+_OWN_KEY: dict[str, tuple[str, type[AnthropicModel] | type[PerplexityModel]]] = {
+    "anthropic": ("ANTHROPIC_API_KEY", AnthropicModel),
+    "perplexity": ("PERPLEXITY_API_KEY", PerplexityModel),
 }
 
 
@@ -64,13 +63,12 @@ def _split(spec: str) -> tuple[str, str]:
 def create_model(spec: str) -> Model:
     """Make a model from ``provider:model``. Only the first colon splits the name."""
     provider, model = _split(spec)
-    if provider in _UNAVAILABLE:
-        raise ModelError(f"{provider} is {_UNAVAILABLE[provider]}")
-    if provider == "anthropic":
-        key = os.environ.get("ANTHROPIC_API_KEY", "")
+    if provider in _OWN_KEY:
+        var, cls = _OWN_KEY[provider]
+        key = os.environ.get(var, "")
         if not key:
-            raise ModelError("anthropic needs ANTHROPIC_API_KEY. Set it in your environment.")
-        return AnthropicModel(spec, model, key)
+            raise ModelError(f"{provider} needs {var}. Set it in your environment.")
+        return cls(spec, model, key)
     if provider in _APIS:
         api = _APIS[provider]
         base = api.base_url or os.environ.get(BASE_URL_VAR, "")
@@ -97,7 +95,7 @@ def create_model(spec: str) -> Model:
                 f"{provider} needs the '{command.exe}' command on your PATH. Install it first."
             )
         return CommandModel(spec, command, model, path)
-    known = ", ".join(sorted([*_APIS, "anthropic", *COMMANDS]))
+    known = ", ".join(sorted([*_APIS, *_OWN_KEY, *COMMANDS]))
     raise ModelError(f"unknown provider {provider!r}. Use one of: {known}")
 
 
@@ -105,20 +103,14 @@ def available() -> list[ProviderStatus]:
     """List every provider with whether it looks ready. Never calls a provider."""
     env = os.environ
     out = [
-        ProviderStatus(
-            "anthropic",
-            "api",
-            bool(env.get("ANTHROPIC_API_KEY")),
-            "ready" if env.get("ANTHROPIC_API_KEY") else "set ANTHROPIC_API_KEY",
-        )
+        ProviderStatus(name, "api", bool(env.get(var)), "ready" if env.get(var) else f"set {var}")
+        for name, (var, _) in _OWN_KEY.items()
     ]
     for name, api in _APIS.items():
         needs = [v for v in (BASE_URL_VAR if api.base_url is None else None, api.key_var) if v]
         missing = [v for v in needs if not env.get(v) and (v != api.key_var or api.key_required)]
         hint = "ready" if not missing else "set " + " and ".join(missing)
         out.append(ProviderStatus(name, "api", not missing, hint))
-    for name, why in _UNAVAILABLE.items():
-        out.append(ProviderStatus(name, "command" if name == "opencode" else "api", False, why))
     for name, command in COMMANDS.items():
         found = shutil.which(command.exe) is not None
         out.append(

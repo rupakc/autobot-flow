@@ -8,7 +8,7 @@ import pytest
 from autobot_flow.adapters import registry
 from autobot_flow.adapters.base import Message, ModelError
 from autobot_flow.adapters.commands import CommandModel
-from autobot_flow.adapters.http import AnthropicModel, OpenAICompatModel
+from autobot_flow.adapters.http import AnthropicModel, OpenAICompatModel, PerplexityModel
 from autobot_flow.adapters.registry import available, create_model
 
 FAKE_KEY = "sk-" + "test" + "-" + "abc123" + "XYZ789"  # built in pieces on purpose
@@ -69,7 +69,7 @@ def test_qwen_needs_its_base_url(monkeypatch: pytest.MonkeyPatch) -> None:
         ("gemini:m", "GEMINI_API_KEY"),
         ("deepseek:m", "DEEPSEEK_API_KEY"),
         ("openai-compatible:m", "AUTOBOT_FLOW_BASE_URL"),
-        ("perplexity:m", "unavailable"),
+        ("perplexity:m", "PERPLEXITY_API_KEY"),
     ],
 )
 def test_clear_errors(spec: str, words: str) -> None:
@@ -92,16 +92,32 @@ def test_commands_need_to_be_installed(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_installed_command_is_created(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(registry.shutil, "which", lambda exe: "/fake/" + exe)
-    for name in ("claude-code", "codex", "gemini-cli", "qwen-code"):
+    for name in ("claude-code", "codex", "gemini-cli", "qwen-code", "opencode"):
         model = create_model(f"{name}:default")
         assert isinstance(model, CommandModel) and model.name == f"{name}:default"
         assert status(name).ready and status(name).kind == "command"
 
 
-def test_opencode_is_listed_as_unavailable() -> None:
-    with pytest.raises(ModelError, match="not supported yet"):
+def test_perplexity_is_created_from_its_variable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PERPLEXITY_API_KEY", FAKE_KEY)
+    model = create_model("perplexity:openai/some-model")
+    assert isinstance(model, PerplexityModel) and model.name == "perplexity:openai/some-model"
+    assert status("perplexity").ready and status("perplexity").kind == "api"
+
+
+def test_opencode_needs_its_command_and_accepts_odd_model_names(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(registry.shutil, "which", lambda exe: None)
+    with pytest.raises(ModelError, match="'opencode' command on your PATH"):
         create_model("opencode:default")
-    assert [s.ready for s in available() if s.name == "opencode"] == [False]
+    assert not status("opencode").ready and status("opencode").hint == "install 'opencode'"
+    monkeypatch.setattr(registry.shutil, "which", lambda exe: "/fake/" + exe)
+    for spec in ("opencode:default", "opencode:openrouter/vendor/model:free", "opencode:a/b:c"):
+        model = create_model(spec)
+        assert isinstance(model, CommandModel) and model.name == spec
 
 
 def test_available_reports_without_leaking(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -111,11 +127,18 @@ def test_available_reports_without_leaking(monkeypatch: pytest.MonkeyPatch) -> N
     assert before["openai"].hint == "set OPENAI_API_KEY"
     assert before["qwen"].hint == "set AUTOBOT_FLOW_BASE_URL and DASHSCOPE_API_KEY"
     assert before["openai-compatible"].hint == "set AUTOBOT_FLOW_BASE_URL"
-    assert before["perplexity"].kind == "api" and "unavailable" in before["perplexity"].hint
+    assert before["perplexity"].kind == "api"
+    assert before["perplexity"].hint == "set PERPLEXITY_API_KEY"
 
     monkeypatch.setenv("OPENAI_API_KEY", FAKE_KEY)
     monkeypatch.setenv("ANTHROPIC_API_KEY", FAKE_KEY)
+    monkeypatch.setenv("PERPLEXITY_API_KEY", FAKE_KEY)
     monkeypatch.setenv("AUTOBOT_FLOW_BASE_URL", "http://127.0.0.1:1")
     after = available()
-    assert {s.name for s in after if s.ready} == {"openai", "anthropic", "openai-compatible"}
+    assert {s.name for s in after if s.ready} == {
+        "openai",
+        "anthropic",
+        "perplexity",
+        "openai-compatible",
+    }
     assert all(FAKE_KEY not in f"{s}" for s in after)

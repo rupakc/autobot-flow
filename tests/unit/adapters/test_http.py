@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable
+from decimal import Decimal
 from typing import Any, TypeVar
 
 import pytest
 
 from autobot_flow.adapters import http as http_adapter
 from autobot_flow.adapters.base import Message, ModelError
-from autobot_flow.adapters.http import AnthropicModel, OpenAICompatModel
+from autobot_flow.adapters.http import AnthropicModel, OpenAICompatModel, PerplexityModel
 
 T = TypeVar("T")
 FAKE_KEY = "sk-" + "test" + "-" + "abc123" + "XYZ789"  # built in pieces on purpose
@@ -257,3 +258,132 @@ def test_timeout(server: FakeServer) -> None:
 def test_deadline_already_passed() -> None:
     with pytest.raises(ModelError, match="timed out"):
         http_adapter._post_json("http://127.0.0.1:9", {}, {}, provider="p", secret=None, timeout=0)
+
+
+def perplexity(server: FakeServer, monkeypatch: pytest.MonkeyPatch) -> PerplexityModel:
+    monkeypatch.setattr(http_adapter, "PERPLEXITY_URL", server.url + "/v1/agent")
+    return PerplexityModel("perplexity:openai/m-1", "openai/m-1", FAKE_KEY)
+
+
+def agent_reply(
+    text: str | None = "hello", status: str = "completed", **extra: object
+) -> dict[str, Any]:
+    content = [] if text is None else [{"type": "output_text", "text": text, "annotations": []}]
+    return {
+        "object": "response",
+        "status": status,
+        "model": "openai/m-1",
+        "error": None,
+        "output": [
+            {"type": "search_results", "results": []},
+            {"type": "message", "role": "assistant", "status": "completed", "content": content},
+        ],
+        "usage": {
+            "input_tokens": 11,
+            "output_tokens": 5,
+            "total_tokens": 16,
+            "cost": {"currency": "USD", "input_cost": 0.001, "total_cost": 0.003},
+        },
+        **extra,
+    }
+
+
+def test_perplexity_success_and_exact_request(
+    server: FakeServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server.reply(agent_reply())
+    msgs = [Message("system", "s1"), Message("user", "hi"), Message("assistant", "yo"),
+            Message("system", "s2"), Message("user", "again")]  # fmt: skip
+    result = run(perplexity(server, monkeypatch).complete(msgs, json_output=True))
+    assert (result.text, result.model) == ("hello", "openai/m-1")
+    assert (result.input_tokens, result.output_tokens) == (11, 5)
+    assert result.cost_usd == Decimal("0.003")
+    sent = server.requests[0]
+    assert sent["path"] == "/v1/agent"
+    assert sent["headers"]["authorization"] == "Bearer " + FAKE_KEY
+    assert sent["json"] == {
+        "model": "openai/m-1",
+        "instructions": "s1\n\ns2",
+        "input": [
+            {"type": "message", "role": "user", "content": "hi"},
+            {"type": "message", "role": "assistant", "content": "yo"},
+            {"type": "message", "role": "user", "content": "again"},
+        ],
+        "store": False,
+    }  # no tools, no JSON mode, no token limit
+
+
+def test_perplexity_without_system_usage_or_model(
+    server: FakeServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reply = agent_reply("a")
+    reply.pop("usage")
+    reply.pop("model")
+    server.reply(reply)
+    result = run(perplexity(server, monkeypatch).complete([Message("user", "hi")]))
+    assert (result.input_tokens, result.output_tokens, result.cost_usd) == (None, None, None)
+    assert result.model == "openai/m-1"
+    assert "instructions" not in server.requests[0]["json"]
+
+
+def test_perplexity_joins_text_parts(server: FakeServer, monkeypatch: pytest.MonkeyPatch) -> None:
+    reply = agent_reply()
+    reply["output"][1]["content"] = [
+        {"type": "output_text", "text": "a"},
+        "junk",
+        {"type": "output_text", "text": "b"},
+    ]
+    server.reply(reply)
+    assert run(perplexity(server, monkeypatch).complete(MSGS)).text == "ab"
+
+
+def _with_message(**fields: object) -> dict[str, Any]:
+    reply = agent_reply()
+    reply["output"][1].update(fields)
+    return reply
+
+
+@pytest.mark.parametrize(
+    ("reply", "words"),
+    [
+        (agent_reply("par", status="incomplete"), "cut off"),
+        (_with_message(status="incomplete"), "cut off"),
+        (agent_reply(status="failed"), "status='failed'"),
+        (agent_reply(status="queued"), "status='queued'"),
+        (agent_reply(status="failed", error={"message": "quota used up"}), "quota used up"),
+        (_with_message(content=[{"type": "refusal", "refusal": "no"}]), "refused"),
+        (agent_reply(None), "empty"),
+        (agent_reply("  "), "empty"),
+        (_with_message(content="nope"), "empty"),
+        ({"status": "completed", "output": "nope"}, "empty"),
+        ({"status": "completed"}, "empty"),
+    ],
+)
+def test_perplexity_bad_replies(
+    server: FakeServer, monkeypatch: pytest.MonkeyPatch, reply: object, words: str
+) -> None:
+    server.reply(reply)
+    with pytest.raises(ModelError, match=words):
+        run(perplexity(server, monkeypatch).complete(MSGS))
+
+
+def test_perplexity_errors_do_not_show_the_key(
+    server: FakeServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server.reply({"error": {"message": f"bad key {FAKE_KEY} given"}}, status=401)
+    with pytest.raises(ModelError) as info:
+        run(perplexity(server, monkeypatch).complete(MSGS))
+    assert "perplexity returned HTTP 401" in str(info.value) and FAKE_KEY not in str(info.value)
+    server.reply(agent_reply(status="failed", error={"message": f"oops {FAKE_KEY}"}))
+    with pytest.raises(ModelError) as again:
+        run(perplexity(server, monkeypatch).complete(MSGS))
+    assert "oops" in str(again.value) and FAKE_KEY not in str(again.value)
+
+
+def test_perplexity_retries_a_rate_limit(
+    server: FakeServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server.reply({"error": {"message": "slow down"}}, status=429)
+    server.reply(agent_reply())
+    assert run(perplexity(server, monkeypatch).complete(MSGS)).text == "hello"
+    assert len(server.requests) == 2

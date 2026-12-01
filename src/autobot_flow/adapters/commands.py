@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
 
@@ -43,6 +43,7 @@ class CommandSpec:
     args: Callable[[str | None], list[str]]  # the model, or None for the command's own default
     parse: Callable[[str], _Reply]
     note: str
+    env: dict[str, str] = field(default_factory=dict)  # added to the environment for this run
 
 
 def build_prompt(messages: Sequence[Message]) -> str:
@@ -157,6 +158,95 @@ def _parse_qwen(out: str) -> _Reply:
     return _Reply(_need_text(last.get("result"), "qwen-code"))
 
 
+def _parse_opencode(out: str) -> _Reply:
+    texts: list[str] = []
+    reason: object = None
+    tokens_in = tokens_out = 0
+    seen_usage = False
+    cost = Decimal(0)
+    for line in out.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        kind = event.get("type")
+        part = event.get("part")
+        part = part if isinstance(part, dict) else {}
+        if kind == "error":
+            err = event.get("error")
+            data = err.get("data") if isinstance(err, dict) else None
+            msg = data.get("message") if isinstance(data, dict) else None
+            if msg is None:
+                msg = err.get("name") if isinstance(err, dict) else err
+            raise ModelError(f"opencode failed: {str(msg)[:300]}")
+        if kind == "tool_use":
+            raise ModelError("opencode tried to use a tool, which autobot-flow does not allow")
+        if kind == "text" and isinstance(part.get("text"), str):
+            texts.append(part["text"])
+        if kind == "step_finish":
+            reason = part.get("reason")
+            tok = part.get("tokens")
+            if isinstance(tok, dict):
+                cache = tok.get("cache")
+                cache = cache if isinstance(cache, dict) else {}
+                tokens_in += (
+                    (_int(tok.get("input")) or 0)
+                    + (_int(cache.get("read")) or 0)
+                    + (_int(cache.get("write")) or 0)
+                )
+                tokens_out += (_int(tok.get("output")) or 0) + (_int(tok.get("reasoning")) or 0)
+                seen_usage = True
+            step_cost = part.get("cost")
+            if isinstance(step_cost, (int, float)) and not isinstance(step_cost, bool):
+                cost += Decimal(str(step_cost))
+    if reason == "length":
+        raise ModelError("opencode reply was cut off (reason=length)")
+    if reason == "content-filter":
+        raise ModelError("opencode refused to answer this request")
+    if reason is not None and reason != "stop":
+        raise ModelError(f"opencode stopped early with reason={reason!r}")
+    return _Reply(
+        _need_text("".join(texts), "opencode"),
+        tokens_in if seen_usage else None,
+        tokens_out if seen_usage else None,
+        cost if seen_usage else None,
+    )
+
+
+def _opencode_args(model: str | None) -> list[str]:
+    if model is not None:
+        provider, _, name = model.partition("/")
+        if not provider or not name:
+            raise ModelError(
+                f"opencode model {model!r} must look like provider/model, for example "
+                "anthropic/<model-name>, or use opencode:default"
+            )
+    return [
+        "run",
+        "--agent",
+        _OPENCODE_AGENT,
+        "--format",
+        "json",
+        *(["--model", model] if model else []),
+    ]
+
+
+# One agent, defined in an inline config, that denies every tool. Inline config is read after the
+# user's own config files and the agent's rules are applied after the user's global rules, so
+# the last matching rule (deny everything) wins. `default_agent` covers a failed --agent lookup.
+_OPENCODE_AGENT = "autobot-flow-text"
+_OPENCODE_CONFIG = json.dumps(
+    {
+        "default_agent": _OPENCODE_AGENT,
+        "agent": {_OPENCODE_AGENT: {"mode": "primary", "permission": {"*": "deny"}}},
+    }
+)
+
 _CREATE_NEW_PROCESS_GROUP = 0x00000200  # the Windows flag value
 _STDIN_HINT = "Follow the instructions in the input."
 
@@ -226,6 +316,18 @@ COMMANDS: dict[str, CommandSpec] = {
         _parse_qwen,
         "plan mode: read-only; --safe-mode turns off MCP, hooks and extensions",
     ),
+    "opencode": CommandSpec(
+        "opencode",
+        "opencode",
+        _opencode_args,
+        _parse_opencode,
+        "tools off: a temporary agent that denies every permission, set by an inline config",
+        {
+            "OPENCODE_CONFIG_CONTENT": _OPENCODE_CONFIG,
+            "OPENCODE_DISABLE_PROJECT_CONFIG": "1",
+            "OPENCODE_DISABLE_AUTOUPDATE": "1",
+        },
+    ),
 }
 
 
@@ -261,6 +363,7 @@ class CommandModel:
     ) -> Completion:
         who = self._spec.name
         args = self._spec.args(self._model)
+        env = {**os.environ, **self._spec.env} if self._spec.env else None
         popen: dict[str, Any] = (
             {"creationflags": _CREATE_NEW_PROCESS_GROUP}  # pragma: no cover
             if sys.platform == "win32"
@@ -275,6 +378,7 @@ class CommandModel:
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                     cwd=workdir,
+                    env=env,
                     **popen,
                 )
             except OSError as exc:

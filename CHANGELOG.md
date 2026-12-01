@@ -5,6 +5,9 @@ before 1.0.
 
 ## Unreleased
 
+- **Models:** added `perplexity` (the Agent API, `PERPLEXITY_API_KEY`) and `opencode` (the `opencode`
+  command, with every tool denied). Both are tested with a fake server or fake command only.
+
 ## 0.1.0 - 2026-12-01
 
 The first working release. Describe a workflow in plain text, then plan, simulate and run it with a

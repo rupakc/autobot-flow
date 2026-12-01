@@ -26,7 +26,8 @@ FAKE = textwrap.dedent(
     import json, os, subprocess, sys, time
     data = sys.stdin.buffer.read()
     record = {"argv": sys.argv[1:], "cwd": os.getcwd(), "stdin": data.decode(),
-              "listing": os.listdir(".")}
+              "listing": os.listdir("."),
+              "env": {k: v for k, v in os.environ.items() if k.startswith("OPENCODE_")}}
     mode = os.environ["FAKE_MODE"]
     if mode == "hang":
         child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
@@ -110,6 +111,26 @@ def test_exact_options() -> None:
     assert COMMANDS["gemini-cli"].args("m1")[-2:] == ["-m", "m1"]
     assert COMMANDS["qwen-code"].args(None)[:3] == ["--approval-mode", "plan", "--safe-mode"]
     assert "-m" not in COMMANDS["qwen-code"].args(None)
+
+
+def opencode_events(*events: dict[str, Any]) -> str:
+    return "\n".join(["warning: not json", *(json.dumps(e) for e in events)])
+
+
+def oc_text(text: str) -> dict[str, Any]:
+    return {"type": "text", "part": {"type": "text", "text": text, "time": {"end": 1}}}
+
+
+def oc_finish(reason: str = "stop", cost: float = 0.0125, **tokens: Any) -> dict[str, Any]:
+    tok = {"total": 99, "input": 10, "output": 4, "reasoning": 2,
+           "cache": {"read": 30, "write": 5}, **tokens}  # fmt: skip
+    return {"type": "step_finish", "part": {"type": "step-finish", "reason": reason,
+                                            "tokens": tok, "cost": cost}}  # fmt: skip
+
+
+OPENCODE_OUT = opencode_events(
+    {"type": "step_start", "part": {}}, oc_text("hel"), oc_text("lo"), oc_finish()
+)
 
 
 def test_prompt_is_labeled() -> None:
@@ -257,3 +278,110 @@ def assert_dead(pid: int | None) -> None:
             return
         time.sleep(0.1)
     raise AssertionError(f"child process {pid} is still running")
+
+
+def test_opencode_exact_options() -> None:
+    cmd = COMMANDS["opencode"]
+    assert cmd.args(None) == ["run", "--agent", "autobot-flow-text", "--format", "json"]
+    assert cmd.args("anthropic/m1")[-2:] == ["--model", "anthropic/m1"]
+    # The prompt goes on stdin, never on the command line.
+    assert not any("[USER]" in a for a in cmd.args("a/b"))
+    config = json.loads(cmd.env["OPENCODE_CONFIG_CONTENT"])
+    assert config["default_agent"] == "autobot-flow-text"
+    assert config["agent"]["autobot-flow-text"]["permission"] == {"*": "deny"}
+    assert cmd.env["OPENCODE_DISABLE_PROJECT_CONFIG"] == "1"
+    assert "OPENCODE_PERMISSION" not in cmd.env
+
+
+@pytest.mark.parametrize("model", ["nomodel", "x/"])
+def test_opencode_model_needs_provider_and_name(fake: Any, model: str) -> None:
+    with pytest.raises(ModelError, match="provider/model"):
+        run(fake("opencode", OPENCODE_OUT, model=model).complete(MSGS))
+
+
+def test_opencode_success_tokens_and_cost(fake: Any) -> None:
+    full = [*MSGS, Message("assistant", "yo"), Message("user", "more")]
+    result = run(fake("opencode", OPENCODE_OUT, model="p/vendor/m:free").complete(full))
+    assert result.text == "hello" and result.model == "p/vendor/m:free"
+    assert (result.input_tokens, result.output_tokens) == (10 + 30 + 5, 4 + 2)
+    assert result.cost_usd == Decimal("0.0125")
+    rec = fake.record()
+    assert rec["argv"] == COMMANDS["opencode"].args("p/vendor/m:free")
+    assert rec["argv"][-2:] == ["--model", "p/vendor/m:free"]
+    assert rec["stdin"] == build_prompt(full) and "[ASSISTANT]\nyo" in rec["stdin"]
+
+
+def test_opencode_tools_stay_off_whatever_the_users_settings_say(
+    fake: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The user's own settings reach OpenCode through these variables. Ours replaces the inline
+    # config and the rest cannot outrank the agent's own deny rule (see docs/models.md).
+    monkeypatch.setenv("OPENCODE_CONFIG_CONTENT", json.dumps({"permission": "allow"}))
+    monkeypatch.setenv("OPENCODE_PERMISSION", json.dumps({"bash": "allow"}))
+    monkeypatch.setenv("OPENCODE_DISABLE_PROJECT_CONFIG", "0")
+    run(fake("opencode", OPENCODE_OUT).complete(MSGS))
+    env = fake.record()["env"]
+    assert env["OPENCODE_CONFIG_CONTENT"] == COMMANDS["opencode"].env["OPENCODE_CONFIG_CONTENT"]
+    assert env["OPENCODE_DISABLE_PROJECT_CONFIG"] == "1"
+    assert json.loads(env["OPENCODE_PERMISSION"]) == {"bash": "allow"}  # left alone on purpose
+
+
+def test_other_commands_get_no_extra_environment(fake: Any) -> None:
+    run(fake("codex", CODEX_OUT).complete(MSGS))
+    assert fake.record()["env"] == {}
+
+
+def test_opencode_long_prompt_goes_through_stdin(fake: Any) -> None:
+    big = "line\n" * 600_000
+    run(fake("opencode", OPENCODE_OUT).complete([Message("user", big)]))
+    rec = fake.record()
+    assert big in rec["stdin"].replace("\r\n", "\n")
+    assert all(len(a) < 100 for a in rec["argv"])
+
+
+def test_opencode_usage_is_optional(fake: Any) -> None:
+    out = opencode_events(oc_text("hi"), {"type": "step_finish", "part": {"reason": "stop"}})
+    result = run(fake("opencode", out).complete(MSGS))
+    assert (result.text, result.input_tokens, result.output_tokens) == ("hi", None, None)
+    assert result.cost_usd is None
+    assert run(fake("opencode", opencode_events(oc_text("hi"))).complete(MSGS)).text == "hi"
+
+
+def test_opencode_adds_up_steps(fake: Any) -> None:
+    out = opencode_events(oc_text("a"), oc_finish(cost=0.5), oc_text("b"), oc_finish(cost=0.25))
+    result = run(fake("opencode", out).complete(MSGS))
+    assert (result.text, result.cost_usd, result.input_tokens) == ("ab", Decimal("0.75"), 90)
+
+
+@pytest.mark.parametrize(
+    ("out", "words"),
+    [
+        ("", "empty"),
+        (opencode_events(oc_finish()), "empty"),
+        (opencode_events(oc_text(" "), oc_finish()), "empty"),
+        (opencode_events(oc_text("par"), oc_finish("length")), "cut off"),
+        (opencode_events(oc_text("x"), oc_finish("content-filter")), "refused"),
+        (opencode_events(oc_text("x"), oc_finish("tool-calls")), "stopped early"),
+        (opencode_events(oc_text("x"), oc_finish("error")), "stopped early"),
+        (
+            opencode_events({"type": "tool_use", "part": {"tool": "bash"}}, oc_text("x")),
+            "tried to use a tool",
+        ),
+        (
+            opencode_events(
+                {"type": "error", "error": {"name": "E", "data": {"message": "no auth"}}}
+            ),
+            "no auth",
+        ),
+        (opencode_events({"type": "error", "error": {"name": "UnknownError"}}), "UnknownError"),
+        (opencode_events({"type": "error", "error": "plain"}), "plain"),
+    ],
+)
+def test_opencode_bad_output(fake: Any, out: str, words: str) -> None:
+    with pytest.raises(ModelError, match=words):
+        run(fake("opencode", out).complete(MSGS))
+
+
+def test_opencode_nonzero_exit(fake: Any) -> None:
+    with pytest.raises(ModelError, match=r"opencode exited with code 3: boom happened"):
+        run(fake("opencode", mode="fail", model="a/b").complete(MSGS))
