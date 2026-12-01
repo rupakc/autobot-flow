@@ -26,7 +26,7 @@ def test_no_sandbox_section_gives_the_builtin_standard_profile(write: Write) -> 
     assert (standard.timeout_seconds, standard.cpu_seconds, standard.memory_mb) == (60, 30, 512)
     assert standard.output_kb == 256 and standard.isolation == "none"
     assert standard.env_allow == ["PATH", "LANG", "LC_ALL", "TZ"]
-    assert standard.on_unenforced == "refuse" and standard.max_processes is None
+    assert standard.on_unenforced == "warn" and standard.max_processes is None
 
 
 @pytest.mark.parametrize(

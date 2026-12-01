@@ -85,14 +85,14 @@ Every number is an integer. A `null` removes a soft limit. `timeout_seconds` and
 | `network` | `allow` | `block` is accepted only with `isolation: container`. |
 | `isolation` | `none` | `none` is the standard-library guard. `container` needs Docker or Podman. |
 | `container_image` | none | Required with `isolation: container`. You choose it and pull it. |
-| `on_unenforced` | `refuse` | `refuse` stops the call (and refuses to load the workflow) when this system can't apply a limit the profile asks for. `warn` runs it and records what was not enforced. |
+| `on_unenforced` | `warn` | `warn` runs the call and records what was not enforced, in the events and in `autobot-flow sandbox`. `refuse` stops the call (and refuses to load the workflow) when this system can't apply a limit the profile asks for. |
 | `accept_weak_isolation` | `false` | Lets an `untrusted` tool (model-written code) run on `isolation: none`. See below. |
 
 ## What each platform enforces
 
 | Limit | Linux | macOS | Windows |
 |---|---|---|---|
-| Wall-clock timeout, process-group kill | enforced | enforced | enforced (`taskkill /T /F`) |
+| Wall-clock timeout, process-group kill | enforced | enforced | enforced via `taskkill /T /F` (not tested on Windows) |
 | Output cap | enforced | enforced | enforced |
 | Fresh working directory, scrubbed environment, argument path confinement | enforced | enforced | enforced |
 | CPU seconds (`RLIMIT_CPU`) | enforced | enforced when the launcher reports it | **not enforced** |
@@ -102,7 +102,7 @@ Every number is an integer. A `null` removes a soft limit. `timeout_seconds` and
 
 The launcher tries each limit and reports which ones the operating system accepted. The run record holds what was actually applied, not this table's promise. A limit this system can't apply is listed as **not enforced** on every call.
 
-Because `on_unenforced` defaults to `refuse`, the built-in `standard` profile does not load on macOS or Windows: set the limits that can't be enforced to `null` (for example `memory_mb: null`), or set `on_unenforced: warn` in a profile and accept the gap.
+The default `on_unenforced: warn` means the built-in `standard` profile loads everywhere and shows the gaps (for example memory on macOS) on every call. Set `on_unenforced: refuse` in a profile if you would rather stop than run with a limit missing.
 
 **Tested:** on macOS only, by the author, on 2026-12-01. The Linux memory-limit test runs only on Linux. The Windows behaviours (no `resource` module, `taskkill`) are exercised with an injected platform on a non-Windows machine, not on Windows.
 

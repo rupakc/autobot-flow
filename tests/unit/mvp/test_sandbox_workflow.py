@@ -89,8 +89,12 @@ def test_refuse_mode_is_checked_at_load_against_this_machine(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setattr(sandbox_check, "detect_platform", lambda: Platform("windows", False))
+    refuse = SandboxProfile(on_unenforced="refuse")
+    strict = config(SandboxConfig(default="r", profiles={"r": refuse}))
     with pytest.raises(FlowError, match="can't enforce: cpu, file_size, memory, open_files"):
-        Workflow(config(), root=tmp_path, tools=[declared()])
+        Workflow(strict, root=tmp_path, tools=[declared()])
+    default = config()  # warn is the default: it loads and shows the gaps
+    assert "run_tests" in Workflow(default, root=tmp_path, tools=[declared()]).tools
     warn = config(SandboxConfig(default="w", profiles={"w": WARN}))
     assert "run_tests" in Workflow(warn, root=tmp_path, tools=[declared()]).tools
     container = SandboxProfile(isolation="container", container_image="img:1")
