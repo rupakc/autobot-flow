@@ -5,11 +5,13 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import AbstractAsyncContextManager
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from pydantic import JsonValue
 
+from autobot_flow.actions.knowledge import build_knowledge_tool
 from autobot_flow.actions.tools import Tool, collect, load_tools
 from autobot_flow.adapters.base import Model
 from autobot_flow.adapters.registry import create_model
@@ -17,10 +19,14 @@ from autobot_flow.app.runner import Event, Runner, RunResult
 from autobot_flow.app.simulate import SimulationReport, simulate
 from autobot_flow.authority.policy import Policy
 from autobot_flow.compiler.planner import PlanDraft, make_plan
+from autobot_flow.retrieval.dense import Embedder, HashingEmbedder
+from autobot_flow.retrieval.sources import scan_source
+from autobot_flow.retrieval.types import RetrievalError
 from autobot_flow.spec.config import WorkflowConfig, load_config
 from autobot_flow.spec.flow import FlowPlan, check_plan, plan_source
+from autobot_flow.spec.knowledge import RETRIEVE_TOOL, EmbedderConfig
 from autobot_flow.spec.values import FlowError, Problem, load_model
-from autobot_flow.store.runs import Item, RunRecord, RunStore
+from autobot_flow.store.runs import IndexRecord, Item, RunRecord, RunStore
 
 if TYPE_CHECKING:  # typing only; nothing from ``mcp`` is imported at runtime
     from autobot_flow.actions.mcp import McpHub
@@ -34,6 +40,13 @@ T = TypeVar("T")
 
 def _error(code: str, path: str, message: str) -> FlowError:
     return FlowError((Problem(code, path, message),))
+
+
+def _local_embedders(config: EmbedderConfig) -> Embedder:
+    """Embedders that need nothing installed. Other providers arrive with their adapters."""
+    if config.provider == "hashing":
+        return HashingEmbedder(config.dimensions or 256)
+    raise RetrievalError(f"the {config.provider!r} embedder isn't available yet")
 
 
 def _sdk_connector(
@@ -108,6 +121,13 @@ class Workflow:
                 message = f"two tools are named {mcp_tool.name!r}"
                 raise _error("E_TOOL", "tools", message)
             self.tools[mcp_tool.name] = mcp_tool
+        if config.knowledge:
+            if RETRIEVE_TOOL in self.tools:
+                message = f"{RETRIEVE_TOOL!r} is built in when knowledge is set; rename your tool"
+                raise _error("E_TOOL", "tools", message)
+            self.tools[RETRIEVE_TOOL] = build_knowledge_tool(
+                config.knowledge, self.root, _local_embedders
+            )
 
     @classmethod
     def from_file(cls, path: str | Path = "autobot.yaml", **options: Any) -> Workflow:
@@ -179,12 +199,28 @@ class Workflow:
             raise _error("E_INPUT", "inputs", f"not in the config: {', '.join(unknown)}")
         return given
 
+    def check_knowledge(self, config: WorkflowConfig | None = None) -> list[str]:
+        """Problems with the knowledge sources, from file metadata only. Empty when all is well."""
+        problems: list[str] = []
+        for source in (config or self.config).knowledge:
+            try:
+                scan_source(self.root, source)
+            except RetrievalError as exc:
+                problems.append(f"knowledge {exc}")
+        return problems
+
+    def indexes(self, run_id: str) -> list[IndexRecord]:
+        """The knowledge indexes a run built: one row per source, with status and digest."""
+        return self.store.indexes(run_id)
+
     async def asimulate(self, plan: FlowPlan | None = None) -> SimulationReport:
         """Try the plan without calling models or running tool functions."""
         plan = plan or self.load_plan()
         self.check(plan)
         example: dict[str, JsonValue] = {name: f"example {name}" for name in self.config.inputs}
-        return await simulate(self.config, plan, self.tools, example, self.on_event)
+        report = await simulate(self.config, plan, self.tools, example, self.on_event)
+        problems = self.check_knowledge()
+        return replace(report, warnings=[*report.warnings, *problems]) if problems else report
 
     async def arun(
         self, inputs: Mapping[str, JsonValue] | None = None, plan: FlowPlan | None = None
@@ -193,6 +229,8 @@ class Workflow:
         plan = plan or self.load_plan()
         self.check(plan)
         checked = self._inputs(inputs)
+        if problems := self.check_knowledge():
+            raise FlowError(tuple(Problem("E_KNOWLEDGE", "knowledge", text) for text in problems))
         for agent in plan.agents:
             self._model(agent.model)
         run = self.store.create(
@@ -210,13 +248,21 @@ class Workflow:
         config = load_model(WorkflowConfig, record.config.encode())
         plan = load_model(FlowPlan, record.plan.encode())
         saved = Workflow(
-            config.model_copy(update={"tools": [], "mcp": {}}), root=self.root, models=self._models
+            config.model_copy(update={"tools": [], "mcp": {}, "knowledge": []}),
+            root=self.root,
+            models=self._models,
         )
         # Keep this run's own Python/file tools; rebuild its MCP tools from the saved config, so a
         # resumed run uses the servers, facts and pins it started with, not the ones in effect now.
         tools = {
-            name: tool for name, tool in self.tools.items() if not tool.origin.startswith("mcp:")
+            name: tool
+            for name, tool in self.tools.items()
+            if not tool.origin.startswith("mcp:") and name != RETRIEVE_TOOL
         }
+        if config.knowledge:  # the saved sources, not the current ones
+            tools[RETRIEVE_TOOL] = build_knowledge_tool(
+                config.knowledge, self.root, _local_embedders
+            )
         hub: McpHub | None = None
         if config.mcp:
             from autobot_flow.actions import mcp
