@@ -31,7 +31,11 @@ CREATE TABLE IF NOT EXISTS calls (
 CREATE TABLE IF NOT EXISTS items (
   id TEXT PRIMARY KEY, run TEXT, step TEXT, idx INTEGER, kind TEXT, prompt TEXT,
   details TEXT, answer TEXT, UNIQUE (run, step, idx, kind));
+CREATE TABLE IF NOT EXISTS sandbox_events (
+  run TEXT, step TEXT, idx INTEGER, seq INTEGER, phase TEXT NOT NULL, data TEXT NOT NULL,
+  created TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (run, step, idx, seq));
 """
+_SANDBOX_PHASES = ("planned", "outcome")
 _CHOICES = {"approval": ("approve", "deny"), "uncertain": ("done", "retry")}
 
 
@@ -225,6 +229,38 @@ class RunStore:
                 "UPDATE calls SET result = ? WHERE run = ? AND step = ? AND idx = ?",
                 (result, run, step, index),
             )
+
+    def record_sandbox(self, run: str, step: str, index: int, phase: str, data: JsonValue) -> None:
+        """Append a sandbox event for one call. Rows are never changed or deleted."""
+        if phase not in _SANDBOX_PHASES:
+            raise ValueError(f"phase must be one of: {', '.join(_SANDBOX_PHASES)}")
+        with self._db() as db:
+            db.execute(
+                "INSERT INTO sandbox_events (run, step, idx, seq, phase, data) VALUES (?, ?, ?, "
+                "(SELECT COALESCE(MAX(seq), 0) + 1 FROM sandbox_events "
+                "WHERE run = ? AND step = ? AND idx = ?), ?, ?)",
+                (run, step, index, run, step, index, phase, _dump(data)),
+            )
+
+    def sandbox_events(self, run: str, step: str | None = None) -> list[dict[str, JsonValue]]:
+        """Sandbox events in the order they were saved, for a run or one step of it."""
+        with self._db() as db:
+            rows = db.execute(
+                "SELECT * FROM sandbox_events WHERE run = ? AND (? IS NULL OR step = ?) "
+                "ORDER BY rowid",
+                (run, step, step),
+            ).fetchall()
+        return [
+            {
+                "step": row["step"],
+                "idx": row["idx"],
+                "seq": row["seq"],
+                "phase": row["phase"],
+                "data": json.loads(row["data"]),
+                "created": row["created"],
+            }
+            for row in rows
+        ]
 
     def tool_results(self, run: str, limit: int = 10_000) -> list[dict[str, JsonValue]]:
         """Finished tool calls. Each result is cut to ``limit`` characters."""
