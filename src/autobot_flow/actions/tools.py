@@ -132,11 +132,11 @@ def _build(function: Callable[..., Any], name: str, effect: Effect, risk: Risk) 
     return Tool(name, inspect.getdoc(function) or name, effect, risk, arguments, function)
 
 
-def collect(functions: Iterable[Callable[..., Any]]) -> dict[str, Tool]:
-    """Build a tool list from decorated functions."""
+def collect(functions: Iterable[Callable[..., Any] | Tool]) -> dict[str, Tool]:
+    """Build a tool list from decorated functions and ready-made ``Tool`` objects."""
     found: dict[str, Tool] = {}
     for function in functions:
-        item = getattr(function, _MARK, None)
+        item = function if isinstance(function, Tool) else getattr(function, _MARK, None)
         if not isinstance(item, Tool):
             raise TypeError("every tool needs the @tool decorator")
         if item.name in found:

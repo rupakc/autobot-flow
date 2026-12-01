@@ -56,8 +56,8 @@ def _sync(make: Callable[[], Any], name: str) -> Any:
 class Workflow:
     """A workflow that can be planned, simulated, run and resumed.
 
-    ``tools`` are functions with the ``@tool`` decorator. ``models`` can replace configured models
-    with your own objects.
+    ``tools`` are functions with the ``@tool`` decorator, or ready-made ``Tool`` objects.
+    ``models`` can replace configured models with your own objects.
     """
 
     def __init__(
@@ -65,7 +65,7 @@ class Workflow:
         config: WorkflowConfig,
         *,
         root: Path | None = None,
-        tools: Iterable[Callable[..., Any]] = (),
+        tools: Iterable[Callable[..., Any] | Tool] = (),
         models: Mapping[str, Model] | None = None,
         on_event: Callable[[Event], None] = lambda event: None,
         mcp_connector: Connector | None = None,
