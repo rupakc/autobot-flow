@@ -16,6 +16,7 @@ PY = sys.executable
 
 
 def req(*argv: str, stdin: bytes | None = None, **profile: Any) -> BackendRequest:
+    profile.setdefault("on_unenforced", "warn")  # most tests run on any system
     return BackendRequest(tuple(argv), {}, stdin, SandboxProfile(**profile))
 
 

@@ -46,7 +46,12 @@ def _default_env() -> list[str]:
 
 
 class SandboxProfile(FrozenModel):
-    """Limits for one kind of command. ``None`` removes a soft limit; time and output stay."""
+    """Limits for one kind of command. ``None`` removes a soft limit; time and output stay.
+
+    ``on_unenforced`` defaults to ``refuse``: a call is stopped before it starts if this system
+    can't apply a limit the profile asks for. Set ``warn`` to run anyway; the gap is then
+    recorded on every call.
+    """
 
     timeout_seconds: int = Field(default=60, ge=1, le=CEILINGS["timeout_seconds"])
     cpu_seconds: int | None = Field(default=30, ge=1, le=CEILINGS["cpu_seconds"])
@@ -61,7 +66,7 @@ class SandboxProfile(FrozenModel):
     network: Literal["allow", "block"] = "allow"
     isolation: Literal["none", "container"] = "none"
     container_image: str | None = None
-    on_unenforced: Literal["warn", "refuse"] = "warn"
+    on_unenforced: Literal["warn", "refuse"] = "refuse"
     accept_weak_isolation: bool = False
 
     @model_validator(mode="after")

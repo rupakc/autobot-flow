@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import shutil
 import sys
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final
 
@@ -11,10 +12,12 @@ from autobot_flow.spec.sandbox import SandboxProfile
 
 __all__ = [
     "LIMITS",
+    "RUNTIME_HINT",
     "Capabilities",
     "Platform",
     "detect_platform",
     "expected_gaps",
+    "find_runtime",
     "local_capabilities",
 ]
 
@@ -29,6 +32,20 @@ _FIELDS: Final[Mapping[str, str]] = {
 }
 _NO_RESOURCE = "not enforced: this system has no resource module for per-process limits"
 _NO_MEMORY = "not enforced: this operating system does not apply address-space limits"
+
+
+RUNTIME_HINT: Final = (
+    "container backend not found: install docker or podman (autobot-flow never installs one)"
+)
+
+
+def find_runtime(names: Sequence[str] = ("docker", "podman")) -> str | None:
+    """The first container runtime on PATH. A file lookup only; nothing is started."""
+    for name in names:
+        found = shutil.which(name)
+        if found:
+            return found
+    return None
 
 
 @dataclass(frozen=True)
