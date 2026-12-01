@@ -18,7 +18,6 @@ from pydantic import (
     ConfigDict,
     Field,
     ValidationError,
-    ValidationInfo,
     model_validator,
 )
 
@@ -63,10 +62,8 @@ HARD_MAX_CHARS = 20_000
 _MONEY_TEXT = re.compile(r"[0-9]{1,30}(?:\.[0-9]{1,30})?")
 
 
-def _decimal_from_config(value: object, info: ValidationInfo) -> object:
+def _decimal_from_config(value: object) -> object:
     """In a YAML mapping a decimal is an integer or quoted text, never a float."""
-    if info.mode != "python":
-        return value
     if type(value) is int:
         return Decimal(value)
     if isinstance(value, str):

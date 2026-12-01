@@ -82,6 +82,7 @@ def test_climb_needs_a_dev_case(tmp_path: Path) -> None:
         "climb: {max_iterations: 3, min_gain: '2'}\n",
         "climb: {max_iterations: 3, min_gain: 'abc'}\n",
         "climb: {max_iterations: 3, trials: 21}\n",
+        "climb: {max_iterations: 3, min_gain: 0.5}\n",
         "climb: {max_iterations: 3, target_score: '1.5'}\n",
     ],
 )
@@ -125,3 +126,12 @@ def test_every_check_type_loads_and_targets_are_closed(tmp_path: Path) -> None:
     suite = load_evals(write(tmp_path, f"cases:\n  - {{id: a, inputs: {{}}, checks: {checks}}}\n"))
     assert len(suite.cases[0].checks) == 9
     assert {"agent_instructions", "step_task", "agent_model"} == TARGET_KINDS
+
+
+def test_choice_tunables_and_step_tasks_load(tmp_path: Path) -> None:
+    tun = (
+        "tunable:\n  - {target: agent_model, agent: w, options: [default, cheap]}\n"
+        "  - {target: step_task, step: s, max_chars: 100}\n"
+    )
+    suite = load_evals(write(tmp_path, "cases:\n" + CASE + tun))
+    assert [t.target for t in suite.tunable] == ["agent_model", "step_task"]
