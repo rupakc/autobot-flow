@@ -107,6 +107,7 @@ forbidden_modules = [
     "autobot_flow.testing",
     "autobot_flow.retrieval",
     "autobot_flow.sandbox",
+    "autobot_flow.evals",
 ]
 
 [[tool.importlinter.contracts]]
@@ -177,4 +178,21 @@ forbidden_modules = [
     "autobot_flow.compiler",
     "autobot_flow.app",
     "autobot_flow.testing",
+]
+
+[[tool.importlinter.contracts]]
+name = "evals imports only spec"
+type = "forbidden"
+source_modules = ["autobot_flow.evals"]
+forbidden_modules = [
+    "autobot_flow.kernel",
+    "autobot_flow.authority",
+    "autobot_flow.store",
+    "autobot_flow.effects",
+    "autobot_flow.actions",
+    "autobot_flow.app",
+    "autobot_flow.testing",
+    "autobot_flow.adapters",
+    "autobot_flow.harness",
+    "autobot_flow.compiler",
 ]

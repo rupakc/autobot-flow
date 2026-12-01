@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PYPROJECT = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
 SUBPACKAGES = [
     "spec",
+    "evals",
     "kernel",
     "authority",
     "store",
@@ -91,6 +92,7 @@ def test_import_contracts_cover_the_decided_rules() -> None:
         "sandbox imports only spec",
         "testing never imports actions",
         "retrieval imports only spec",
+        "evals imports only spec",
     }
     assert all(c["type"] == "forbidden" for c in contracts.values())
     assert not any(c.get("allow_indirect_imports") for c in contracts.values())
