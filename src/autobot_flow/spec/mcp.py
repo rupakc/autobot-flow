@@ -6,11 +6,20 @@ import re
 from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, JsonValue, field_validator, model_validator
 
-from autobot_flow.spec.values import FrozenModel, flow_value_error
+from autobot_flow.spec.values import FrozenModel, digest, flow_value_error
 
-__all__ = ["SERVER_NAME", "McpFacts", "McpServer"]
+__all__ = [
+    "SERVER_NAME",
+    "McpCatalog",
+    "McpFacts",
+    "McpServer",
+    "McpServerPin",
+    "McpToolDef",
+    "tool_digest",
+    "transport_digest",
+]
 
 SERVER_NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -100,3 +109,53 @@ class McpServer(FrozenModel):
             if self.env or self.env_from or self.cwd is not None:
                 raise flow_value_error("env, env_from and cwd are only for command servers")
         return self
+
+
+class McpToolDef(FrozenModel):
+    """One pinned tool: what the server said about it, and a digest of the parts that matter."""
+
+    name: str
+    description: str = ""
+    input_schema: dict[str, JsonValue] = Field(default_factory=dict)
+    annotations: dict[str, JsonValue] = Field(default_factory=dict)
+    digest: str
+
+
+class McpServerPin(FrozenModel):
+    """A server's pinned transport digest and the tools it offered when pinned."""
+
+    transport: str
+    tools: list[McpToolDef] = Field(default_factory=list)
+
+
+class McpCatalog(FrozenModel):
+    """The lock file: every pinned server. ``schema_version`` must be 1."""
+
+    schema_version: int = 1
+    servers: dict[str, McpServerPin] = Field(default_factory=dict)
+
+    @field_validator("schema_version")
+    @classmethod
+    def _version_is_one(cls, value: int) -> int:
+        if value != 1:
+            raise flow_value_error("only lock version 1 is supported")
+        return value
+
+
+def tool_digest(name: str, description: str, input_schema: dict[str, JsonValue]) -> str:
+    """A digest of what a model sees of a tool: its name, description and input schema."""
+    return digest({"name": name, "description": description, "input_schema": input_schema})
+
+
+def transport_digest(server: McpServer) -> str:
+    """A digest of how a server is reached. Timeout, expose and facts may change freely."""
+    return digest(
+        {
+            "command": list(server.command) if server.command is not None else None,
+            "url": server.url,
+            "cwd": server.cwd,
+            "env": dict(server.env),
+            "env_from": list(server.env_from),
+            "headers_from": dict(server.headers_from),
+        }
+    )

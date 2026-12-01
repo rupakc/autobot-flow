@@ -52,7 +52,7 @@ class FlowPlan(FrozenModel):
         return value
 
 
-def plan_source(config: WorkflowConfig) -> str:
+def plan_source(config: WorkflowConfig, mcp_digest: str = "") -> str:
     """A digest of the config fields that shape a plan. Models and autonomy can change freely."""
     data: dict[str, JsonValue] = {
         "goal": config.goal,
@@ -61,6 +61,9 @@ def plan_source(config: WorkflowConfig) -> str:
         "evaluation": list(config.evaluation),
         "tools": list(config.tools),
     }
+    if config.mcp:
+        data["mcp"] = {name: server.model_dump(mode="json") for name, server in config.mcp.items()}
+        data["mcp_pins"] = mcp_digest
     return digest(data)
 
 
