@@ -172,3 +172,29 @@ def test_an_engine_failure_while_validating_is_invalid(monkeypatch: pytest.Monke
     monkeypatch.setattr(scoring, "validate", lambda s, v: (Problem("E_SCHEMA", "", "engine"),))
     check = SchemaCheck(type="matches_schema", schema={"type": "object"})
     assert grade_check(check, obs({}))[0] == "invalid"
+
+
+def test_describe_check_names_each_kind_briefly() -> None:
+    from autobot_flow.evals.scoring import describe_check
+
+    checks = [
+        ContainsCheck(type="contains", text="a"),
+        EqualsCheck(type="equals", value=1),
+        FieldEqualsCheck(type="field_equals", field="a.b", value=1),
+        SchemaCheck(type="matches_schema", schema={"type": "object"}),
+        ToolCalledCheck(type="tool_called", tool="t"),
+        MaxToolCallsCheck(type="max_tool_calls", max=2),
+        ReviewCheck(type="review", criterion="C1"),
+    ]
+    assert [describe_check(c) for c in checks] == [
+        "contains 'a'", "equals", "field_equals a.b", "matches_schema", "tool_called t",
+        "max_tool_calls 2", "review 'C1'",
+    ]  # fmt: skip
+
+
+def test_spent_subtracts() -> None:
+    from decimal import Decimal
+
+    from autobot_flow.evals.climb import Spent
+
+    assert Spent(3, 10, Decimal(2)) - Spent(1, 4, Decimal(1)) == Spent(2, 6, Decimal(1))
