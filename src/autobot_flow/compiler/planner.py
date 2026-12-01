@@ -51,9 +51,15 @@ async def make_plan(
     models: Collection[str],
     model: Model,
     answers: Mapping[str, str] | None = None,
+    source: str | None = None,
 ) -> PlanDraft:
-    """Create a plan. ``answers`` maps earlier questions to the user's answers."""
+    """Create a plan. ``answers`` maps earlier questions to the user's answers.
+
+    ``source`` is the digest stored on the plan to detect config changes; when it is ``None`` the
+    plain ``plan_source(config)`` is used (which ignores any pinned MCP tools).
+    """
     answers = dict(answers or {})
+    stamp = source if source is not None else plan_source(config)
     request: dict[str, JsonValue] = {
         "goal": config.goal,
         "inputs": dict(config.inputs),
@@ -88,9 +94,7 @@ async def make_plan(
                 if new:
                     return PlanDraft(questions=new)
                 raise ValueError("those questions are empty or already answered; reply with a plan")
-            plan = FlowPlan.model_validate(
-                {**data, "clarifications": answers, "source": plan_source(config)}
-            )
+            plan = FlowPlan.model_validate({**data, "clarifications": answers, "source": stamp})
             check_plan(plan, tools=set(tools), models=set(models))
             return PlanDraft(plan=plan)
         except ValidationError as exc:

@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Iterable, Mapping
+from contextlib import AbstractAsyncContextManager
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from pydantic import JsonValue
 
@@ -21,6 +22,11 @@ from autobot_flow.spec.flow import FlowPlan, check_plan, plan_source
 from autobot_flow.spec.values import FlowError, Problem, load_model
 from autobot_flow.store.runs import Item, RunRecord, RunStore
 
+if TYPE_CHECKING:  # typing only; nothing from ``mcp`` is imported at runtime
+    from autobot_flow.actions.mcp import McpHub
+    from autobot_flow.adapters.mcp_base import Connector, McpConnection
+    from autobot_flow.spec.mcp import McpCatalog
+
 __all__ = ["Workflow"]
 
 T = TypeVar("T")
@@ -28,6 +34,15 @@ T = TypeVar("T")
 
 def _error(code: str, path: str, message: str) -> FlowError:
     return FlowError((Problem(code, path, message),))
+
+
+def _sdk_connector(
+    server: Any, environ: Mapping[str, str]
+) -> AbstractAsyncContextManager[McpConnection]:
+    """The default connector: the real MCP SDK adapter, imported only when it is needed."""
+    from autobot_flow.adapters.mcp_sdk import connect
+
+    return connect(server, environ)
 
 
 def _sync(make: Callable[[], Any], name: str) -> Any:
@@ -53,10 +68,12 @@ class Workflow:
         tools: Iterable[Callable[..., Any]] = (),
         models: Mapping[str, Model] | None = None,
         on_event: Callable[[Event], None] = lambda event: None,
+        mcp_connector: Connector | None = None,
     ) -> None:
         self.config = config
         self.root = (root or Path.cwd()).resolve()
         self.on_event = on_event
+        self._mcp_connector = mcp_connector
         unsupported = {
             "scenarios": bool(config.scenarios),
             "verification.allow_model_checks": config.verification.allow_model_checks,
@@ -67,8 +84,30 @@ class Workflow:
             if used:
                 raise _error("E_UNAVAILABLE", name, "this setting isn't available yet; remove it")
         Policy(config)
-        self.tools: dict[str, Tool] = collect([*load_tools(config.tools, self.root), *tools])
         self._models: dict[str, Model] = dict(models or {})
+        functions = [*load_tools(config.tools, self.root), *tools]
+        self.catalog: McpCatalog | None = None
+        self.mcp_hub: McpHub | None = None
+        mcp_tools: list[Tool] = []
+        if config.mcp:
+            # Only a workflow with configured MCP servers reads the lock or touches the hub.
+            from autobot_flow.actions import mcp
+
+            self.catalog = mcp.load_catalog(self.root / mcp.LOCK_NAME)
+            mcp.check_pinned(config, self.catalog)
+            self.mcp_hub = mcp.McpHub(
+                self.catalog,
+                config.mcp,
+                mcp_connector or _sdk_connector,
+                root=self.root,
+            )
+            mcp_tools = mcp.build_tools(config, self.catalog, self.mcp_hub)
+        self.tools: dict[str, Tool] = collect(functions)
+        for mcp_tool in mcp_tools:
+            if mcp_tool.name in self.tools:
+                message = f"two tools are named {mcp_tool.name!r}"
+                raise _error("E_TOOL", "tools", message)
+            self.tools[mcp_tool.name] = mcp_tool
 
     @classmethod
     def from_file(cls, path: str | Path = "autobot.yaml", **options: Any) -> Workflow:
@@ -95,10 +134,19 @@ class Workflow:
     def _model_keys(self) -> set[str]:
         return {"default", *self.config.models, *self._models}
 
+    @property
+    def source(self) -> str:
+        """The digest a plan carries to detect config changes, including pinned MCP tools."""
+        if self.config.mcp and self.catalog is not None:
+            from autobot_flow.actions.mcp import exposed_digest
+
+            return plan_source(self.config, exposed_digest(self.config, self.catalog))
+        return plan_source(self.config)
+
     def check(self, plan: FlowPlan) -> None:
         """Raise FlowError if the plan can't run or no longer matches the config."""
         check_plan(plan, tools=set(self.tools), models=self._model_keys())
-        if plan.source != plan_source(self.config):
+        if plan.source != self.source:
             message = "the config changed after this plan was made; run 'autobot-flow plan' again"
             raise _error("E_PLAN_STALE", "source", message)
 
@@ -106,7 +154,7 @@ class Workflow:
         """Make a plan with the ``planner`` model, or ``default`` if there isn't one."""
         key = "planner" if "planner" in self._model_keys() else "default"
         return await make_plan(
-            self.config, self.tools, self._model_keys(), self._model(key), answers
+            self.config, self.tools, self._model_keys(), self._model(key), answers, self.source
         )
 
     def save_plan(self, plan: FlowPlan) -> Path:
@@ -156,26 +204,47 @@ class Workflow:
         return await self.aresume(run)
 
     async def aresume(self, run_id: str) -> RunResult:
-        """Continue a run, using the plan, rules and models it started with."""
+        """Continue a run, using the plan, rules, models and MCP servers it started with."""
         store = self.store
         record = store.run(run_id)
         config = load_model(WorkflowConfig, record.config.encode())
         plan = load_model(FlowPlan, record.plan.encode())
         saved = Workflow(
-            config.model_copy(update={"tools": []}), root=self.root, models=self._models
+            config.model_copy(update={"tools": [], "mcp": {}}), root=self.root, models=self._models
         )
-        check_plan(plan, tools=set(self.tools), models=saved._model_keys())
+        # Keep this run's own Python/file tools; rebuild its MCP tools from the saved config, so a
+        # resumed run uses the servers, facts and pins it started with, not the ones in effect now.
+        tools = {
+            name: tool for name, tool in self.tools.items() if not tool.origin.startswith("mcp:")
+        }
+        hub: McpHub | None = None
+        if config.mcp:
+            from autobot_flow.actions import mcp
+
+            catalog = mcp.load_catalog(self.root / mcp.LOCK_NAME)
+            mcp.check_pinned(config, catalog)
+            hub = mcp.McpHub(
+                catalog, config.mcp, self._mcp_connector or _sdk_connector, root=self.root
+            )
+            for mcp_tool in mcp.build_tools(config, catalog, hub):
+                tools[mcp_tool.name] = mcp_tool
+        check_plan(plan, tools=set(tools), models=saved._model_keys())
         runner = Runner(
             run_id=run_id,
             store=store,
             config=config,
             plan=plan,
-            tools=self.tools,
+            tools=tools,
             model_for=saved._model,
             on_event=self.on_event,
             reviewer="reviewer" if "reviewer" in saved._model_keys() else "default",
         )
-        return await runner.drive()
+        if hub is None:
+            return await runner.drive()
+        try:
+            return await runner.drive()
+        finally:
+            await hub.close()
 
     def plan(self, answers: Mapping[str, str] | None = None) -> PlanDraft:
         result: PlanDraft = _sync(lambda: self.aplan(answers), "plan")
