@@ -331,10 +331,13 @@ def argument_problems(schema: dict[str, JsonValue], arguments: JsonValue) -> lis
     checked = schema
     if "properties" in schema and not any(key in schema for key in _OPEN_KEYS):
         checked = {**schema, "additionalProperties": False}
-    validator = validator_for(checked, default=Draft202012Validator)(
-        cast(Any, checked), registry=Registry()
-    )
-    errors = sorted(validator.iter_errors(arguments), key=lambda e: [str(p) for p in e.path])
+    try:
+        cls = validator_for(checked, default=Draft202012Validator)
+        cls.check_schema(checked)
+        validator = cls(cast(Any, checked), registry=Registry())
+        errors = sorted(validator.iter_errors(arguments), key=lambda e: [str(p) for p in e.path])
+    except Exception as exc:  # bad schemas and refs that can't be resolved offline
+        return [f"(schema): the tool's schema can't be used ({type(exc).__name__})"]
     return [
         f"{'/'.join(str(p) for p in e.path) or '(root)'}: {e.message}"[:MAX_PROBLEM]
         for e in errors[:MAX_PROBLEMS]

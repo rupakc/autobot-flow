@@ -68,3 +68,20 @@ def test_json_schema_tool_calls_its_function_with_the_arguments() -> None:
     assert t.parse({"title": "x"}) == {"title": "x"}
     assert asyncio.run(t.call({"title": "x", "weird-key": 1})) == {"ok": True}
     assert seen == [{"title": "x", "weird-key": 1}]
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"type": "object", "properties": {"a": {"$ref": "http://127.0.0.1:9/x.json"}}},
+        {"type": "object", "properties": {"a": {"$ref": "file:///etc/hosts"}}},
+        {"$ref": "http://127.0.0.1:9/x.json"},
+        {"type": "bogus"},
+    ],
+)
+def test_hostile_schemas_become_argument_errors_without_fetching(
+    schema: dict[str, object],
+) -> None:
+    with pytest.raises(ArgumentError) as caught:
+        validate_arguments(schema, {"a": 1})  # type: ignore[arg-type]
+    assert caught.value.problems and "can't be used" in caught.value.problems[0]
