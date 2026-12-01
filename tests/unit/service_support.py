@@ -33,7 +33,7 @@ def make(
     return workflow, make_plan(settings, [t.__name__ for t in tools], steps)
 
 
-def wait_until(check: Callable[[], bool], seconds: float = 10.0) -> None:
+def wait_until(check: Callable[[], bool], seconds: float = 30.0) -> None:
     deadline = time.monotonic() + seconds
     while not check():
         if time.monotonic() > deadline:

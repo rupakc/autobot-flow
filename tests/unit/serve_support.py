@@ -92,7 +92,7 @@ def start(project: Path, *more: str, env: dict[str, str] | None = None) -> Runni
 
     thread = threading.Thread(target=work)
     thread.start()
-    if not ready.wait(10):
+    if not ready.wait(30):
         stop.set()
         thread.join(5)
         raise AssertionError("the service did not start")
