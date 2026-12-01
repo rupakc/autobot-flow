@@ -19,12 +19,15 @@ from autobot_flow.authority.policy import Policy
 from autobot_flow.compiler.planner import PlanDraft, make_plan
 from autobot_flow.spec.config import WorkflowConfig, load_config
 from autobot_flow.spec.flow import FlowPlan, check_plan, plan_source
-from autobot_flow.spec.values import FlowError, Problem, load_model
+from autobot_flow.spec.values import FlowError, Problem, digest, load_model
 from autobot_flow.store.runs import Item, RunRecord, RunStore
 
 if TYPE_CHECKING:  # typing only; nothing from ``mcp`` is imported at runtime
     from autobot_flow.actions.mcp import McpHub
     from autobot_flow.adapters.mcp_base import Connector, McpConnection
+    from autobot_flow.app.evalrun import EvalOptions, EvalReport
+    from autobot_flow.app.hillclimb import ClimbReport
+    from autobot_flow.spec.evals import EvalSuite
     from autobot_flow.spec.mcp import McpCatalog
 
 __all__ = ["Workflow"]
@@ -267,6 +270,112 @@ class Workflow:
             return await runner.drive()
         finally:
             await hub.close()
+
+    async def aevaluate(
+        self,
+        suite: EvalSuite,
+        *,
+        plan: FlowPlan | None = None,
+        options: EvalOptions | None = None,
+    ) -> EvalReport:
+        """Score the plan against the eval suite. Every trial is recorded as an ordinary run."""
+        from autobot_flow.app.evalrun import EvalOptions, evaluate
+
+        return await evaluate(self, suite, plan or self.load_plan(), options or EvalOptions())
+
+    async def aimprove(
+        self,
+        suite: EvalSuite,
+        *,
+        plan: FlowPlan | None = None,
+        options: EvalOptions | None = None,
+        proposer: Model | None = None,
+        resume: str | None = None,
+    ) -> ClimbReport:
+        """Run a bounded hill climb over the tunable fields. The saved plan is never changed.
+
+        ``proposer`` defaults to the model named by ``climb.proposer``.
+        """
+        from autobot_flow.app.evalrun import EvalOptions
+        from autobot_flow.app.hillclimb import climb
+
+        if suite.climb is None:
+            raise _error("E_EVAL_CLIMB", "climb", "the eval file has no climb section")
+        model = proposer or self._model(suite.climb.proposer)
+        return await climb(
+            self, suite, plan or self.load_plan(), options or EvalOptions(), model, resume=resume
+        )
+
+    def evaluate(
+        self,
+        suite: EvalSuite,
+        *,
+        plan: FlowPlan | None = None,
+        options: EvalOptions | None = None,
+    ) -> EvalReport:
+        result: EvalReport = _sync(
+            lambda: self.aevaluate(suite, plan=plan, options=options), "evaluate"
+        )
+        return result
+
+    def improve(
+        self,
+        suite: EvalSuite,
+        *,
+        plan: FlowPlan | None = None,
+        options: EvalOptions | None = None,
+        proposer: Model | None = None,
+        resume: str | None = None,
+    ) -> ClimbReport:
+        result: ClimbReport = _sync(
+            lambda: self.aimprove(
+                suite, plan=plan, options=options, proposer=proposer, resume=resume
+            ),
+            "improve",
+        )
+        return result
+
+    def adopt(self, session: str, *, store_path: Path | None = None) -> Path:
+        """Replace the saved plan with a session's best plan. The only call that does so.
+
+        The saved plan must still be the session's base plan. The old plan is kept as
+        ``autobot.plan.previous.json``.
+        """
+        from pydantic import TypeAdapter
+
+        from autobot_flow.evals.tunables import GuardError, assert_only_tunables_changed
+        from autobot_flow.spec.evals import Tunable
+        from autobot_flow.store.evals import EvalStore
+
+        path = store_path or self.root / ".autobot-flow" / "evals.db"
+        if not path.is_file():
+            raise _error("E_EVAL_SESSION", "session", "there are no saved eval sessions here")
+        store = EvalStore(path)
+        try:
+            record = store.session(session)
+        except KeyError:
+            raise _error("E_EVAL_SESSION", "session", "there is no session with this id") from None
+        base = load_model(FlowPlan, record.base_plan.encode())
+        if not self.plan_path.is_file() or digest(
+            load_model(FlowPlan, self.plan_path.read_bytes()).model_dump(mode="json")
+        ) != digest(base.model_dump(mode="json")):
+            message = "the saved plan is not the plan this session started from"
+            raise _error("E_EVAL_CHANGED", "plan", message)
+        if not record.best_plan:
+            raise _error("E_EVAL_NOTHING", "session", "this session has no best plan to adopt")
+        best = load_model(FlowPlan, record.best_plan.encode())
+        if best == base:
+            raise _error("E_EVAL_NOTHING", "session", "the best plan is the current plan")
+        tunables = TypeAdapter(list[Tunable]).validate_python(record.settings.get("tunable", []))
+        try:
+            assert_only_tunables_changed(base, best, tunables)
+        except GuardError as exc:
+            raise _error("E_EVAL_FROZEN", "plan", exc.message) from None
+        self.check(best)
+        previous = self.root / "autobot.plan.previous.json"
+        previous.write_bytes(self.plan_path.read_bytes())
+        self.plan_path.write_text(best.model_dump_json(indent=2) + "\n", encoding="utf-8")
+        return self.plan_path
 
     def plan(self, answers: Mapping[str, str] | None = None) -> PlanDraft:
         result: PlanDraft = _sync(lambda: self.aplan(answers), "plan")
