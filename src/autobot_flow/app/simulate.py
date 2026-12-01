@@ -13,14 +13,14 @@ from typing import Any
 from pydantic import JsonValue
 
 from autobot_flow.actions.tools import Tool
-from autobot_flow.adapters.base import Completion, Message
+from autobot_flow.adapters.base import Completion, Message, Model
 from autobot_flow.app.runner import Event, Runner
 from autobot_flow.spec.config import WorkflowConfig
 from autobot_flow.spec.flow import FlowPlan
 from autobot_flow.spec.values import Budget
 from autobot_flow.store.runs import RunStore
 
-__all__ = ["SimulationReport", "fake_tools", "simulate"]
+__all__ = ["SimulationReport", "fake_model", "fake_tools", "simulate"]
 
 _MAX_TOOLS = 15
 
@@ -87,6 +87,11 @@ class _FakeModel:
             arguments = _sample(schema, schema)
             reply = {"type": "tool", "tool": tools[turn]["name"], "arguments": arguments}
         return Completion(json.dumps(reply), self.name, 0, 0)
+
+
+def fake_model() -> Model:
+    """The generic fake model: it uses each tool once, then finishes with a constant result."""
+    return _FakeModel()
 
 
 async def _fake_tool(**_: Any) -> dict[str, bool]:

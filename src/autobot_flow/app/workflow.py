@@ -84,7 +84,8 @@ class Workflow:
             if used:
                 raise _error("E_UNAVAILABLE", name, "this setting isn't available yet; remove it")
         Policy(config)
-        self._models: dict[str, Model] = dict(models or {})
+        self._given: dict[str, Model] = dict(models or {})
+        self._models: dict[str, Model] = dict(self._given)
         functions = [*load_tools(config.tools, self.root), *tools]
         self.catalog: McpCatalog | None = None
         self.mcp_hub: McpHub | None = None
@@ -212,6 +213,7 @@ class Workflow:
         config: WorkflowConfig | None = None,
         tools: Mapping[str, Tool] | None = None,
         review: bool = True,
+        model_for: Callable[[str], Model] | None = None,
     ) -> Runner:
         """Build the runner that real runs and eval runs share.
 
@@ -223,7 +225,7 @@ class Workflow:
             config=config if config is not None else self.config,
             plan=plan,
             tools=self.tools if tools is None else tools,
-            model_for=self._model,
+            model_for=model_for or self._model,
             on_event=self.on_event,
             review=review,
             reviewer="reviewer" if "reviewer" in self._model_keys() else "default",
