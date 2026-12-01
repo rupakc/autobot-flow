@@ -12,15 +12,15 @@ service (`autobot-flow serve`, standard library only) that holds anything needin
 [Wiki](https://github.com/rupakc/autobot-flow/wiki) |
 [Comparison](https://github.com/rupakc/autobot-flow/wiki/Comparison)
 
-> This is an early release (0.7.0). Config files and the Python API may change before 1.0.
+> This is an early release (0.8.0). Config files and the Python API may change before 1.0.
 
 ## Install
 
 You need Python 3.11 or newer. Install the wheel from the
-[v0.7.0 release](https://github.com/rupakc/autobot-flow/releases/tag/v0.7.0):
+[v0.8.0 release](https://github.com/rupakc/autobot-flow/releases/tag/v0.8.0):
 
 ```
-pip install https://github.com/rupakc/autobot-flow/releases/download/v0.7.0/autobot_flow-0.7.0-py3-none-any.whl
+pip install https://github.com/rupakc/autobot-flow/releases/download/v0.8.0/autobot_flow-0.8.0-py3-none-any.whl
 ```
 
 It isn't on PyPI yet.
@@ -212,9 +212,18 @@ A run that fails scores 0, which is a known limitation (a provider error counts 
 candidate). `improve` only writes a proposal; `autobot-flow adopt SESSION` is the one command that
 replaces the saved plan. See the [Evals wiki page](https://github.com/rupakc/autobot-flow/wiki/Evals).
 
+## Other agent frameworks
+
+Optional: `pip install "autobot-flow[langchain]"` or `"autobot-flow[openai-agents]"`. Use a LangChain chat
+model or tool in autobot-flow, or let LangChain, LangGraph and OpenAI Agents SDK agents call chosen
+autobot-flow tools through a governed toolbox, so each call still passes the rules and is recorded. Tested
+with fakes and offline against langchain-core 1.8.5 and openai-agents 0.26.1, not with a live provider.
+LangChain tools whose schemas use JSON Schema keywords outside the supported subset (such as `pattern` or
+`oneOf`) are rejected when wrapped. See the [Frameworks wiki page](https://github.com/rupakc/autobot-flow/wiki/Frameworks).
+
 ## What's next
 
-Adapters for agent frameworks and cloud deployment. See the [first release plan](docs/mvp/v0.1.0.md) and the
+Adapters for more agent frameworks and cloud deployment. See the [first release plan](docs/mvp/v0.1.0.md) and the
 [full design](docs/superpowers/specs/2026-11-30-autobot-flow-design.md).
 
 ## Contribute

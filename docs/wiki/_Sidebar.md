@@ -5,6 +5,7 @@
 - [Configuration](Configuration)
 - [Tools](Tools)
 - [MCP tools](MCP)
+- [Other agent frameworks](Frameworks)
 - [Document search](Retrieval)
 - [Sandbox](Sandbox)
 - [Evals](Evals)

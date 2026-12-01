@@ -12,10 +12,11 @@ We release small updates often. These plans may change, and there are no fixed d
 - **0.5.0:** a sandbox for command and code tools. They run as child processes under limits (time, CPU, file size, open files, output, and memory on Linux), with a throwaway working directory, a scrubbed environment and confined path arguments. It is a resource and accident guard, not a security boundary. Optional Docker/Podman backend. See [Sandbox](Sandbox).
 - **0.7.0:** evals and hill climbing. Cases live in a separate `autobot.evals.yaml`; `autobot-flow eval` scores the saved plan and `autobot-flow improve` runs a bounded greedy hill climb over plan fields the author lists as tunable. It never changes rules, tools, limits or graders. It is a local search that can get stuck, a failed run scores 0 (a known limitation), and it only writes a proposal that `adopt` applies. Tested with scripted and fake models, not a real provider. See [Evals](Evals).
 - **0.7.0:** a service. `autobot-flow serve` runs the saved plan as an HTTP service built on the standard library, with a SQLite-backed queue that resumes after a restart. An unattended `ask` is held and never answered by the service; only the operator route or the command line can answer. Includes a Dockerfile and example Compose and Kubernetes files (the Kubernetes example is not tested on a live cluster). See [Deployment](Deployment).
+- **0.8.0:** adapters for LangChain and the OpenAI Agents SDK (optional extras `langchain`, `openai-agents`). LangChain chat models and tools work inside autobot-flow, and LangChain, LangGraph and OpenAI Agents SDK agents can call chosen autobot-flow tools through a governed toolbox that keeps the rules and records. Tested with fakes and offline against langchain-core 1.8.5 and openai-agents 0.26.1; LangGraph itself was not tested. LangChain tools using unsupported JSON Schema keywords are rejected when wrapped. See [Other agent frameworks](Frameworks).
 
 ## Later
 
-- Adapters for other agent frameworks
+- Adapters for more agent frameworks (CrewAI, LlamaIndex, Pydantic AI and others)
 - Cloud-specific templates and Postgres
 - Publishing on PyPI
 - More tests with real model services

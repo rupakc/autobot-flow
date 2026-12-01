@@ -16,7 +16,7 @@ const lines = [
   "plan made from your goal, a full rehearsal without calling models or tools, rules that ask you " +
   "by default, and no automatic repeats when a change's result is unknown. That doesn't prove " +
   "there isn't one. Some of these tools already have one or more of these features.", "",
-  "| Question | autobot-flow 0.7.0 |", "|---|---|",
+  "| Question | autobot-flow 0.8.0 |", "|---|---|",
   ...Object.entries(questions).map(([key, question]) => `| ${question} | ${autobot[key]} |`), "",
   "## When another tool may be a better choice", "",
   "autobot-flow is new, and only Claude Code has been tested with the real service. It has MCP " +

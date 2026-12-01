@@ -17,6 +17,7 @@ except that the local commands accept `default` (the command's own default model
 | `codex` | the `codex` command, logged in | tested with a fake command |
 | `gemini-cli` | the `gemini` command, logged in | tested with a fake command |
 | `qwen-code` | the `qwen` command, logged in | tested with a fake command |
+| `LangChainModel` (Python object) | `autobot-flow[langchain]` and a LangChain chat model you create | tested with fakes; offline against langchain-core 1.8.5 on 2026-12-01 |
 | `opencode` | the `opencode` command, with a model you have set up (`opencode:default` uses its own default) | tested with a fake command |
 
 ## Setup

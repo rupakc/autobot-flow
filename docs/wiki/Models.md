@@ -7,6 +7,7 @@ Write models as `provider:model`. Only the first colon separates them.
 | APIs | `anthropic`, `openai`, `gemini`, `deepseek`, `qwen`, `perplexity` | Fake servers |
 | Servers that work like OpenAI's API | `openai-compatible` | Fake server |
 | Coding agent | `claude-code` | The real service, on 1 December 2026 with Claude Code 2.1.332 |
+| LangChain chat model (`LangChainModel`, Python object) | `autobot-flow[langchain]` | Fakes, and offline against langchain-core 1.8.5 on 1 December 2026 |
 | Other coding agents | `codex`, `gemini-cli`, `qwen-code`, `opencode` | Fake commands |
 
 Coding agents can use `default` as the model name, such as `codex:default`. See the [model setup guide](https://github.com/rupakc/autobot-flow/blob/main/docs/models.md) for keys, commands and how each connection works.

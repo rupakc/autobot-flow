@@ -39,7 +39,7 @@ workflow = Workflow.from_file("autobot.yaml", models={"default": MyModel()})
 
 ## Use it with another framework
 
-There are no ready-made adapters for other agent frameworks yet. You can still call another framework from a tool or model. Anything it does inside that call **isn't covered by autobot-flow's rules, records or simulation**. If it can change anything, put it in a tool and mark it as a high-risk change.
+There are ready-made adapters for LangChain and the OpenAI Agents SDK. See [Other agent frameworks](Frameworks). For any other framework you can still call it from a tool or model. Anything a foreign framework does inside that call **isn't covered by autobot-flow's rules, records or simulation**. If it can change anything, put it in a tool and mark it as a high-risk change.
 
 ## Contribute
 

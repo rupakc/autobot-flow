@@ -218,7 +218,7 @@
   <h2 id="today-title">What's ready today</h2>
   <div class="split">
     <div>
-      <h3>Available in 0.7.0</h3>
+      <h3>Available in 0.8.0</h3>
       <p>Planning, rehearsal, parallel runs, pause and resume, autonomy rules, usage limits and AI review. You can use it from the command line or Python, with your own Python functions as tools. MCP tools are an optional extra, tested only with a fake connection and a local test server, not with any third-party server. Document search is built in: agents can search files in your workflow folder, with word matching by default and optional embedding backends. It is tested with made-up documents and stand-in embedders, not a real embedding server. Command and code tools can run in a sandbox with limits; it is a resource and accident guard, not a security boundary. A service mode (<code>autobot-flow serve</code>) runs the saved plan over HTTP and holds anything that needs a person; example Compose and Kubernetes files are included, and the Kubernetes one is not tested on a live cluster. Evals and a hill climb score the saved plan and search plan text the author marks as tunable; it is a local search that can get stuck, a failed run scores 0, and it only writes a proposal.</p>
     </div>
     <div>
@@ -238,7 +238,7 @@
     <p>You need Python 3.11 or newer. The rehearsal is free and doesn't need a model. To do a real run, set up a supported model first. This example uses Claude Code.</p>
   </div>
   <div class="code-block">
-    <pre><code id="install-code">pip install https://github.com/rupakc/autobot-flow/releases/download/v0.7.0/autobot_flow-0.7.0-py3-none-any.whl
+    <pre><code id="install-code">pip install https://github.com/rupakc/autobot-flow/releases/download/v0.8.0/autobot_flow-0.8.0-py3-none-any.whl
 mkdir demo
 cd demo
 autobot-flow init --model claude-code:sonnet

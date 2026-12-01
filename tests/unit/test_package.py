@@ -71,7 +71,7 @@ def test_retrieval_local_is_only_an_optional_extra() -> None:
 
 
 def test_version_matches_metadata() -> None:
-    assert autobot_flow.__version__ == "0.7.0"
+    assert autobot_flow.__version__ == "0.8.0"
     assert metadata.version("autobot-flow") == autobot_flow.__version__
 
 

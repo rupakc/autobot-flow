@@ -5,6 +5,14 @@ before 1.0.
 
 ## Unreleased
 
+## 0.8.0 - 2026-12-01
+
+- **Added:** framework adapters. Use LangChain chat models as autobot-flow models (`LangChainModel`) and LangChain tools as gated tools (`from_langchain_tool`, `schema_tool`), behind the same rules, approvals, records and simulation. Wrapped tools default to high-risk changes.
+- **Added:** expose autobot-flow tools to LangChain, LangGraph and the OpenAI Agents SDK through a governed toolbox (`Workflow.toolbox([...])`, `GovernedToolbox`), so every foreign tool call still passes the authority gate and is recorded. `GovernedToolbox.simulated(...)` supports offline tests.
+- **Added:** optional extras `langchain` and `openai-agents`, lazily imported; the base install still imports no framework. Verified offline against langchain-core 1.8.5 and openai-agents 0.26.1 (`make check-frameworks` and a separate CI job). LangGraph itself and a full OpenAI Agents SDK run were not tested, and nothing was tested with a live provider.
+- **Changed:** `Workflow(tools=...)` and `collect` also accept ready-made `Tool` objects; `_StepHost` is now the public `StepHost` (no behavior change).
+- **Note:** wrapped tool schemas must use the supported JSON Schema subset. LangChain tools that use `pattern`, `oneOf` and similar keywords are rejected with `E_TOOL` when wrapped (fails closed).
+
 ## 0.7.0 - 2026-12-01
 
 - **Added:** `autobot-flow serve`: run a saved plan as a long-lived HTTP service (standard library only). Runs are stored in the same SQLite file as a queue and resume after a restart. Actions that need a person are held, never answered by the service; only the operator route or the command line can answer them. Submit and operator token scopes, idempotent submits, a hold forecast (`serve --check`, `--require-no-holds`), crash-loop quarantine, and one service per state directory.

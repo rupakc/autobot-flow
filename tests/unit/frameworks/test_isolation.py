@@ -42,5 +42,5 @@ def test_base_dependencies_are_unchanged_and_extras_are_bounded() -> None:
     }
     assert names == {"pydantic", "pyyaml", "jsonschema"}
     extras = project["optional-dependencies"]
-    assert set(extras) == {"mcp", "langchain", "openai-agents"}
+    assert set(extras) == {"mcp", "retrieval-local", "langchain", "openai-agents"}
     assert all("<" in requirement for reqs in extras.values() for requirement in reqs)
