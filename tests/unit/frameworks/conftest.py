@@ -12,6 +12,8 @@ from typing import Any
 
 import pytest
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # for fw_helpers and fw_conformance
+
 from autobot_flow.adapters.frameworks import _lazy
 from autobot_flow.store.runs import RunStore
 
