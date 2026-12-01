@@ -10,6 +10,7 @@ from pydantic import Field, JsonValue, ValidationError
 
 from autobot_flow.spec.config import WorkflowConfig
 from autobot_flow.spec.flow import Effect, Risk
+from autobot_flow.spec.knowledge import RETRIEVE_TOOL
 from autobot_flow.spec.values import FlowError, FrozenModel, Problem, digest
 
 __all__ = ["Decision", "Policy"]
@@ -66,6 +67,12 @@ class Policy:
                 "and approval; labels need low and high, each set to run or ask"
             )
             raise FlowError((Problem("E_RULE", "rules", message),))
+        # Derived from the config by code, like ``reads``: declaring a local source is the grant.
+        self._knowledge = [
+            _Rule(action=RETRIEVE_TOOL, when={"source": source.name})
+            for source in config.knowledge
+            if source.access == "allow" and not (source.embedder and source.embedder.remote)
+        ]
         custom: dict[str, dict[str, str]] = {
             name: {"low": v.low, "high": v.high} for name, v in labels.items()
         }
@@ -77,6 +84,8 @@ class Policy:
     ) -> Decision:
         """Apply deny, then ask, then allow. With no matching rule, ask."""
         rules = [*self._rules, *(self._reads if effect == "read" else [])]
+        if effect == "read" and action == RETRIEVE_TOOL:
+            rules += self._knowledge
         matching = [rule for rule in rules if rule.matches(action, arguments)]
         effects = {rule.effect for rule in matching}
         if "deny" in effects:
