@@ -15,7 +15,7 @@ from autobot_flow.adapters.base import Model
 from autobot_flow.adapters.registry import create_model
 from autobot_flow.app.runner import Event, Runner, RunResult
 from autobot_flow.app.simulate import SimulationReport, simulate
-from autobot_flow.authority.policy import Policy
+from autobot_flow.authority.policy import Forecast, Policy
 from autobot_flow.compiler.planner import PlanDraft, make_plan
 from autobot_flow.spec.config import WorkflowConfig, load_config
 from autobot_flow.spec.flow import FlowPlan, check_plan, plan_source
@@ -69,9 +69,11 @@ class Workflow:
         models: Mapping[str, Model] | None = None,
         on_event: Callable[[Event], None] = lambda event: None,
         mcp_connector: Connector | None = None,
+        state_dir: Path | None = None,
     ) -> None:
         self.config = config
         self.root = (root or Path.cwd()).resolve()
+        self.state_dir = state_dir.resolve() if state_dir else self.root / ".autobot-flow"
         self.on_event = on_event
         self._mcp_connector = mcp_connector
         unsupported = {
@@ -121,7 +123,7 @@ class Workflow:
 
     @property
     def store(self) -> RunStore:
-        return RunStore(self.root / ".autobot-flow" / "runs.db")
+        return RunStore(self.state_dir / "runs.db")
 
     def _model(self, key: str) -> Model:
         if key not in self._models:
@@ -186,21 +188,46 @@ class Workflow:
         example: dict[str, JsonValue] = {name: f"example {name}" for name in self.config.inputs}
         return await simulate(self.config, plan, self.tools, example, self.on_event)
 
-    async def arun(
-        self, inputs: Mapping[str, JsonValue] | None = None, plan: FlowPlan | None = None
-    ) -> RunResult:
-        """Start a run. If it needs the user, it returns with status ``waiting``."""
+    def create_run(
+        self,
+        inputs: Mapping[str, JsonValue] | None = None,
+        plan: FlowPlan | None = None,
+        *,
+        key: str | None = None,
+        actor: str = "",
+    ) -> tuple[str, bool]:
+        """Check and save a new run without driving it. It stays ``running`` until resumed.
+
+        With a ``key``, a repeated key returns the first run and ``False``.
+        """
         plan = plan or self.load_plan()
         self.check(plan)
         checked = self._inputs(inputs)
         for agent in plan.agents:
             self._model(agent.model)
-        run = self.store.create(
-            self.config.model_dump_json(),
-            plan.model_dump_json(),
-            checked,
-            [step.id for step in plan.steps],
+        steps = [step.id for step in plan.steps]
+        config = self.config.model_dump_json()
+        if key is None:
+            return self.store.create(config, plan.model_dump_json(), checked, steps), True
+        return self.store.create_once(
+            config, plan.model_dump_json(), checked, steps, key=key, actor=actor
         )
+
+    def forecast(self, plan: FlowPlan | None = None) -> dict[str, Forecast]:
+        """For each tool a planned agent can use: runs, depends, holds or blocked."""
+        plan = plan or self.load_plan()
+        policy = Policy(self.config)
+        names = sorted({name for agent in plan.agents for name in agent.tools})
+        return {
+            name: policy.hold_forecast(name, self.tools[name].effect, self.tools[name].risk)
+            for name in names
+        }
+
+    async def arun(
+        self, inputs: Mapping[str, JsonValue] | None = None, plan: FlowPlan | None = None
+    ) -> RunResult:
+        """Start a run. If it needs the user, it returns with status ``waiting``."""
+        run, _ = self.create_run(inputs, plan)
         return await self.aresume(run)
 
     async def aresume(self, run_id: str) -> RunResult:
