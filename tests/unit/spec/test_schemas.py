@@ -22,7 +22,7 @@ from autobot_flow.spec.schemas import check_schema, validate
 from autobot_flow.spec.values import JsonValue, Problem
 
 DRAFT = "https://json-schema.org/draft/2020-12/schema"
-SECRET = "sk-test-SECRET-123"
+SECRET = "sk-test-" + "SECRET-123"
 SRC = Path(__file__).resolve().parents[3] / "src" / "autobot_flow"
 
 

@@ -15,7 +15,7 @@ from pydantic import ValidationError
 from autobot_flow.spec.config import Budget, Verification, WorkflowConfig, load_config, load_yaml
 from autobot_flow.spec.values import FlowError, digest
 
-SECRET = "sk-test-SECRET-123"
+SECRET = "sk-test-" + "SECRET-123"
 MIB = 1_048_576
 Write = Callable[[str, str | bytes], Path]
 

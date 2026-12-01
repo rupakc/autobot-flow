@@ -11,3 +11,39 @@ blob = "23ba424edfc693d96a4118d1806306392780dc1e"
 rule = "nuget-config-password"
 count = 1
 reason = "Test code builds a random fake value when it runs; there is no stored secret."
+
+[[finding]]
+blob = "2c2ae8041edb8dfc8cce35ec26a05d6ddb08811f"
+rule = "generic-api-key"
+count = 2
+reason = "A made-up test value that checks errors do not reveal input; it is not a real key."
+
+[[finding]]
+blob = "467ee3a65ca21b2a18cc3ca178d9abd9cdc1ba45"
+rule = "generic-api-key"
+count = 1
+reason = "A made-up test value that checks errors do not reveal input; it is not a real key."
+
+[[finding]]
+blob = "88667176e730d158f8a4c104b6bc83e8ab9dc77c"
+rule = "generic-api-key"
+count = 1
+reason = "A made-up test value that checks errors do not reveal input; it is not a real key."
+
+[[finding]]
+blob = "8dc1a5908ca57193b81e4355d1e6d7bbadc65ecb"
+rule = "generic-api-key"
+count = 1
+reason = "A made-up test value that checks errors do not reveal input; it is not a real key."
+
+[[finding]]
+blob = "b6fdd71d863282ced9b21009598d04e4afb1b955"
+rule = "generic-api-key"
+count = 1
+reason = "A made-up test value that checks errors do not reveal input; it is not a real key."
+
+[[finding]]
+blob = "e181373f2fb73d9c3ee01533645cfaf312b28574"
+rule = "generic-api-key"
+count = 2
+reason = "A made-up test value that checks errors do not reveal input; it is not a real key."

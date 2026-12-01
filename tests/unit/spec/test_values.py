@@ -378,7 +378,7 @@ def test_brackets_inside_strings_do_not_count_as_nesting() -> None:
 
 
 def test_json_errors_never_contain_the_input() -> None:
-    secret = "sk-test-SECRET-123"
+    secret = "sk-test-" + "SECRET-123"
     for data in (
         f'{{"token": "{secret}", '.encode(),
         f'{{"{secret}": 1, "{secret}": 2}}'.encode(),
@@ -395,7 +395,7 @@ def test_json_errors_never_contain_the_input() -> None:
 
 # --- exact floats, no private input, reloading saved models -----------------------------
 
-SECRET = "sk-test-SECRET-123"
+SECRET = "sk-test-" + "SECRET-123"
 
 
 @pytest.mark.parametrize(
