@@ -6,7 +6,7 @@ We read the official pages linked below on 1 December 2026. We didn't test the o
 
 On the pages we read, we didn't find another tool that combines all four of these: an editable plan made from your goal, a full rehearsal without calling models or tools, rules that ask you by default, and no automatic repeats when a change's result is unknown. That doesn't prove there isn't one. Some of these tools already have one or more of these features.
 
-| Question | autobot-flow 0.2.1 |
+| Question | autobot-flow 0.3.0 |
 |---|---|
 | Can it turn a written goal into a plan you can edit? | Yes. A model writes the plan and code checks it. You can review and edit it in autobot.plan.json before anything runs. |
 | Can you rehearse the whole workflow without calling models or tools? | Yes. It uses fake models and tool functions, but the real rules, step order and saving code. It shows what would ask you or be blocked. |
@@ -15,7 +15,7 @@ On the pages we read, we didn't find another tool that combines all four of thes
 
 ## When another tool may be a better choice
 
-autobot-flow is new, and only Claude Code has been tested with the real service. It doesn't have MCP, document search (RAG), a sandbox or cloud deployment yet. If you need those today, or workflows that run across several servers, another tool may suit you better.
+autobot-flow is new, and only Claude Code has been tested with the real service. It has MCP tools, tested only with a fake connection and a local test server, not with any third-party server. It doesn't have document search (RAG), a sandbox or cloud deployment yet. If you need those today, or workflows that run across several servers, another tool may suit you better.
 
 ## LangGraph and LangChain
 
@@ -54,7 +54,7 @@ Version or source: Python 1.26.0
 | How do you decide what needs approval? | Each tool can require approval. Local MCP tools can be set by name, with a default for the rest. ([source](https://learn.microsoft.com/en-us/agent-framework/agents/tools/tool-approval)) |
 | What happens if a change is interrupted? | Checkpoints save the whole workflow's state after each round of work (a 'superstep'). The checkpoint page doesn't say what happens to changes made after the last one. ([source](https://learn.microsoft.com/en-us/agent-framework/workflows/checkpoints)) |
 
-**What it offers that autobot-flow doesn't yet:** Many model providers, MCP, built-in monitoring and Microsoft Foundry hosting. ([source 1](https://learn.microsoft.com/en-us/agent-framework/overview/), [source 2](https://learn.microsoft.com/en-us/agent-framework/concepts/harness), [source 3](https://learn.microsoft.com/en-us/agent-framework/integrations/by-component/model-providers/))
+**What it offers that autobot-flow doesn't yet:** Many model providers, built-in monitoring and Microsoft Foundry hosting. ([source 1](https://learn.microsoft.com/en-us/agent-framework/overview/), [source 2](https://learn.microsoft.com/en-us/agent-framework/concepts/harness), [source 3](https://learn.microsoft.com/en-us/agent-framework/integrations/by-component/model-providers/))
 
 ## OpenAI Agents SDK
 
@@ -67,7 +67,7 @@ Version or source: Python 0.26.1
 | How do you decide what needs approval? | Each tool can always need approval, or a function can decide for each call. Local MCP tools can have their own settings. ([source 1](https://openai.github.io/openai-agents-python/human_in_the_loop/), [source 2](https://openai.github.io/openai-agents-python/mcp/)) |
 | What happens if a change is interrupted? | The docs say approval doesn't guarantee that a call runs exactly once. They tell your app to record unknown results and avoid repeating those calls automatically. ([source](https://openai.github.io/openai-agents-python/human_in_the_loop/)) |
 
-**What it offers that autobot-flow doesn't yet:** MCP, and tracing that's on by default and works with many monitoring tools. ([source 1](https://openai.github.io/openai-agents-python/mcp/), [source 2](https://openai.github.io/openai-agents-python/tracing/))
+**What it offers that autobot-flow doesn't yet:** Tracing that's on by default and works with many monitoring tools. ([source](https://openai.github.io/openai-agents-python/tracing/))
 
 ## Google ADK
 

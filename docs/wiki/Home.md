@@ -2,7 +2,7 @@
 
 **Describe a workflow in plain text. A team of AI agents plans it and runs it, and you decide what they can do on their own.**
 
-This wiki covers version 0.2.1, an early release. Config files and the Python API may change before 1.0. To try the interactive demos, visit the [project site](https://rupakc.github.io/autobot-flow/).
+This wiki covers version 0.3.0, an early release. Config files and the Python API may change before 1.0. To try the interactive demos, visit the [project site](https://rupakc.github.io/autobot-flow/).
 
 ## Start here
 
@@ -30,6 +30,8 @@ Models suggest what to do. Ordinary code checks it, decides whether it's allowed
 
 **Available:** planning, simulation, parallel runs, pause and resume, autonomy rules, usage limits, AI review, a command-line tool and a Python API. You can use your own Python functions as tools.
 
-**Not available yet:** MCP, document search (RAG), adapters for other agent frameworks, a sandbox, cloud deployment and automatic improvement from evals. See the [roadmap](Roadmap).
+**Also available:** MCP tools, as an optional extra (`pip install "autobot-flow[mcp]"`). See [MCP tools](MCP).
+
+**Not available yet:** document search (RAG), adapters for other agent frameworks, a sandbox, cloud deployment and automatic improvement from evals. See the [roadmap](Roadmap).
 
 **Tested with real services:** only Claude Code. The other model connections have been tested with fake servers or commands. See [Models](Models).

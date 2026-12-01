@@ -5,6 +5,15 @@ before 1.0.
 
 ## Unreleased
 
+## 0.3.0 - 2026-12-01
+
+- **Added:** MCP tools (optional extra `autobot-flow[mcp]`). List MCP servers in the config, pin
+  their tools with `autobot-flow mcp pin`, and agents use them as `mcp.<server>.<tool>` under the
+  same rules, approvals, records and simulation. Tested with a fake connection and a local stdio
+  test server built with the official SDK, not with any third-party server.
+- **Note:** the `mcp` extra needs `pydantic>=2.12`, so installing it can raise your pydantic version.
+  The base install is unchanged.
+
 ## 0.2.1 - 2026-12-01
 
 - **Fixed:** a `reviewer` model passed only from Python is now used for the AI review. Before, the

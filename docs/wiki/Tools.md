@@ -43,6 +43,10 @@ async def add_note(order_id: str, text: str) -> str:
 
 **Stopping a run may not stop a normal tool that's already running in its thread.** This can happen if you reach the time limit. Set timeouts in your tools, and check that the work has stopped before you resume or choose `retry`.
 
+## MCP tools
+
+Tools from MCP servers can be used too, as `mcp.<server>.<tool>`. See [MCP tools](MCP).
+
 ## Security
 
 Tools are normal Python code and run with your permissions, not in a sandbox. Every command that opens a workflow also runs the top-level code in its tool files, including `plan`, `simulate` and `status`. Keep changes inside tool functions, and only use files you trust.

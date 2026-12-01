@@ -3,7 +3,7 @@
 | Command | What it does |
 |---|---|
 | `autobot-flow init [FOLDER] --model MODEL` | Create an example |
-| `autobot-flow doctor` | Look for model keys and commands |
+| `autobot-flow doctor` | Look for model keys and commands, and whether the MCP extra is installed |
 | `autobot-flow plan [--answer QUESTION ANSWER]` | Make and save a plan. Repeat `--answer` for each question. |
 | `autobot-flow show` | Show the saved plan |
 | `autobot-flow simulate` | Rehearse the plan |
@@ -12,6 +12,8 @@
 | `autobot-flow status` | Show runs and anything waiting for you |
 | `autobot-flow approve ITEM_ID` | Approve a tool call |
 | `autobot-flow deny ITEM_ID` | Refuse a tool call |
+| `autobot-flow mcp pin [--server NAME]` | Start the configured MCP servers, list their tools and save them to the lock file. It never calls a tool. |
+| `autobot-flow mcp list` | Show the pinned MCP tools. It never connects. |
 | `autobot-flow answer ITEM_ID TEXT` | Answer a question, or use `done` or `retry` for an unclear change |
 
 Put options after the command:

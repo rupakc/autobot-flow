@@ -33,4 +33,6 @@ In each step, the fake agent tries up to 15 of its agent's tools, using example 
 - Every possible value. A rule that uses `when` may behave differently with real values.
 - How long a real run will take, how much it will cost or the exact order in which parallel steps will finish
 
+With MCP tools, simulation uses the pinned list in `autobot.mcp.lock.json`. It never starts a server or calls one, so it can't show whether a server works. See [MCP tools](MCP).
+
 Simulation still loads your tool files, so **their top-level code runs**. After a simulation, try the workflow with test accounts before using real ones.

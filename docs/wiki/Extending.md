@@ -4,6 +4,10 @@
 
 Decorate a Python function with `@tool`. Add its file to `tools` in the config, or pass the function in Python. See [Tools](Tools).
 
+## Add an MCP server
+
+List it under `mcp` in the config and run `autobot-flow mcp pin`. See [MCP tools](MCP).
+
 ## Add a model
 
 Any object with a `name` and this async method can be a model:

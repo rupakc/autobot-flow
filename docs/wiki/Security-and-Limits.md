@@ -9,6 +9,8 @@
 - **Text can mislead agents.** Emails, documents and web pages may contain harmful instructions. Agents are told to treat them only as information, but that doesn't always work. Use narrow rules, and ask before important changes.
 - **Coding agents need extra care.** Their own tools don't go through your rules. See [Models](Models#coding-agents).
 
+- **MCP servers run code and write their own descriptions.** Starting a server command runs it with your permissions, and a model reads the server's tool descriptions. See [MCP tools](MCP).
+
 ## What it doesn't guarantee
 
 - Models can make mistakes, and an AI review is an opinion. A `completed` run can still have failed checks.
@@ -27,3 +29,14 @@
 6. Set limits that your model supports.
 
 To report a security problem, follow the [security policy](https://github.com/rupakc/autobot-flow/blob/main/SECURITY.md). Don't include private details in a public issue.
+
+## Be careful
+
+- Only list MCP servers you trust. `autobot-flow mcp pin` and every run start your configured commands with your permissions, with no sandbox.
+- Read the tool descriptions that `mcp pin` prints before agents use them. A description can mislead an agent.
+- Everything you put in `facts` is your word. A tool declared `read` and `low` is trusted as such; autobot-flow can't check it.
+- Narrow `expose` to the tools you need, and write `deny` and `ask` rules for the rest.
+- Keep secrets out of the config. Use `env_from` and `headers_from`.
+- The pinned list is checked once per connection. A server can change its behavior without changing its description.
+- One call runs at a time per server. Resources, prompts, sampling and OAuth aren't supported.
+- Test with a test account first. autobot-flow was tested with a fake connection and a local test server only, not with any third-party server.

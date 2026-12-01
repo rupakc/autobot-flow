@@ -11,15 +11,15 @@ Progress is saved, so a run can pause for your approval and continue later.
 [Wiki](https://github.com/rupakc/autobot-flow/wiki) |
 [Comparison](https://github.com/rupakc/autobot-flow/wiki/Comparison)
 
-> This is an early release (0.2.1). Config files and the Python API may change before 1.0.
+> This is an early release (0.3.0). Config files and the Python API may change before 1.0.
 
 ## Install
 
 You need Python 3.11 or newer. Install the wheel from the
-[v0.2.1 release](https://github.com/rupakc/autobot-flow/releases/tag/v0.2.1):
+[v0.3.0 release](https://github.com/rupakc/autobot-flow/releases/tag/v0.3.0):
 
 ```
-pip install https://github.com/rupakc/autobot-flow/releases/download/v0.2.1/autobot_flow-0.2.1-py3-none-any.whl
+pip install https://github.com/rupakc/autobot-flow/releases/download/v0.3.0/autobot_flow-0.3.0-py3-none-any.whl
 ```
 
 It isn't on PyPI yet.
@@ -167,9 +167,16 @@ so you can mix models in one workflow.
 - Calls already in progress can go slightly over a budget limit. Token and cost limits only work
   with models that report them.
 
+## MCP tools
+
+Optional: `pip install "autobot-flow[mcp]"`. Use tools from MCP servers under the same rules,
+approvals, records and simulation. See the [MCP wiki page](https://github.com/rupakc/autobot-flow/wiki/MCP).
+Tested with a fake connection and with a local stdio test server built with the official SDK, on
+2026-12-01 and `mcp` 2.3.0. Not tested with any third-party server.
+
 ## What's next
 
-MCP, retrieval (RAG), adapters for agent frameworks, a sandbox for generated tools, cloud deployment,
+Retrieval (RAG), adapters for agent frameworks, a sandbox for generated tools, cloud deployment,
 and evals that help improve workflows. See the [first release plan](docs/mvp/v0.1.0.md) and the
 [full design](docs/superpowers/specs/2026-11-30-autobot-flow-design.md).
 

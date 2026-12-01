@@ -4,6 +4,7 @@
 - [Getting started](Getting-Started)
 - [Configuration](Configuration)
 - [Tools](Tools)
+- [MCP tools](MCP)
 - [Autonomy and rules](Autonomy-and-Rules)
 - [Simulation](Simulation)
 - [Runs and recovery](Runs-and-Recovery)

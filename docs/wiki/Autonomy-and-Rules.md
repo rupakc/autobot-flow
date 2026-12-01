@@ -46,3 +46,7 @@ rules:
 Even in fully autonomous mode, it asks before each refund, never deletes anything with a matching tool, and asks before adding notes to other projects. Reads with matching names can run.
 
 **Be careful with conditional `deny` rules.** `when` only matches exact values, so a different spelling of the same path or web address can get past one. It's safer to allow known values and let everything else ask. These rules only control calls made through autobot-flow. They don't limit what your Python code does.
+
+## MCP tool names
+
+MCP tools are named `mcp.<server>.<tool>`, for example `{action: "mcp.*.delete_*", effect: deny}`. They follow the same order as other tools (deny, then ask, then allow; no match asks). Every MCP tool is a high-risk change unless you vouch for it with `facts`. See [MCP tools](MCP).

@@ -56,6 +56,10 @@ You can also use a `.md` or `.txt` file that contains only the goal. It can't na
 
 The other limits cover the whole run. Calls already in progress can go slightly over a limit.
 
+## MCP servers
+
+The optional `mcp` setting lists MCP servers (a command or a URL). Pin their tools with `autobot-flow mcp pin`. Secrets are named with `env_from` and `headers_from`, never written in the file. Changing a server or its `expose` list makes the plan stale; changing only `facts`, `timeout` or `rules` doesn't. See [MCP tools](MCP).
+
 ## Changing the config
 
 If you change the goal, inputs, outputs, evaluation or list of tool files, make a new plan. You can change models, rules, autonomy and limits without one, as long as the plan's model names still exist.
