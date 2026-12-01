@@ -16,15 +16,31 @@ def _text() -> str:
 
 def test_page_states_install_and_support_level() -> None:
     text = _text()
-    assert "autobot-flow[langchain]" in text
-    assert "LangChainModel" in text and "from_langchain_tool" in text
+    for extra in ("autobot-flow[langchain]", "autobot-flow[openai-agents]"):
+        assert extra in text
+    for word in ("LangChainModel", "from_langchain_tool", "langchain_tools", "function_tools"):
+        assert word in text
     assert "contract-tested with fakes" in text
     assert "FrameworkMissing" in text
+    assert "workflow.toolbox(" in text and "GovernedToolbox.simulated" in text
+
+
+def test_page_states_what_is_not_controlled() -> None:
+    text = _text()
+    assert "Only calls that go through the toolbox are checked" in text
+    assert "what a foreign tool does inside its call isn't controlled" in text.lower()
+    assert "not a sandbox" in text
+
+
+def test_each_framework_has_a_tested_version_and_date() -> None:
+    text = _text()
+    for library in ("langchain-core", "openai-agents"):
+        assert re.search(rf"`{library}` \d+\.\d+\.\d+ on \d{{4}}-\d{{2}}-\d{{2}}", text), library
 
 
 def test_every_python_block_parses() -> None:
     blocks = re.findall(r"```python\n(.*?)```", _text(), flags=re.S)
-    assert blocks
+    assert len(blocks) >= 5
     for block in blocks:
         ast.parse(block)
 
@@ -33,7 +49,6 @@ def test_the_page_never_claims_a_framework_was_live_tested() -> None:
     assert not re.search(r"(?<!not )live-tested", _text().lower())
 
 
-def test_the_page_does_not_claim_unbuilt_integrations() -> None:
-    text = _text()
-    for word in ("LangGraph", "OpenAI Agents", "GovernedToolbox"):
-        assert word not in text
+def test_internal_links_resolve() -> None:
+    for target in re.findall(r"\]\(([A-Za-z0-9_-]+)\)", _text()):
+        assert (ROOT / "docs/wiki" / f"{target}.md").is_file(), target

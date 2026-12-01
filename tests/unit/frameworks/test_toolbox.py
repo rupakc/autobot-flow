@@ -324,3 +324,34 @@ def test_a_session_has_no_model() -> None:
 
     with pytest.raises(ModelError, match="no model"):
         _no_model("default")
+
+
+async def test_a_killed_process_during_a_change_asks_first_and_never_repeats(
+    tmp_path: Path,
+) -> None:
+    attempts: list[int] = []
+
+    @tool(effect="change")
+    def crash(x: int) -> str:
+        """Crash."""
+        attempts.append(x)
+        raise KeyboardInterrupt
+
+    tools = collect([crash])
+    first = GovernedToolbox(
+        store=RunStore(tmp_path / "r.db"),
+        config=make_config(rules=ALLOW),
+        tools=tools,
+        expose=["crash"],
+    )
+    with pytest.raises(KeyboardInterrupt):
+        await first.call("crash", {"x": 1})
+    again = GovernedToolbox(
+        store=RunStore(tmp_path / "r.db"),
+        config=make_config(rules=ALLOW),
+        tools=tools,
+        expose=["crash"],
+        run_id=first.run_id,
+    )
+    out = await again.call("crash", {"x": 1})
+    assert "result of crash is unknown" in out and attempts == [1]
