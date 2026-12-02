@@ -861,23 +861,32 @@ def test_findings_are_summarised_without_file_names(prepush: Prepush, repo: Path
 # --- path-based rules: every blob is scanned under every name (F1, F4) ---------------------------
 
 
+# Fixed seed: the values are the same every run, so a rule that matched once always matches
+# (a random value occasionally fell below a rule's entropy floor and flaked).
+_SEED = 20260
+
+
 def _freemius() -> str:
-    key = "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(29))
+    rng = random.Random(_SEED)
+    key = "".join(rng.choice(string.ascii_letters + string.digits) for _ in range(29))
     return f"<?php\nreturn ['secret_key' => 'sk_{key}'];\n"
 
 
 def _terraform() -> str:
-    word = "".join(secrets.choice(string.ascii_lowercase + string.digits) for _ in range(16))
+    rng = random.Random(_SEED)
+    word = "".join(rng.choice(string.ascii_lowercase + string.digits) for _ in range(16))
     return f'resource "x" "y" {{\n  administrator_login_password = "{word}"\n}}\n'
 
 
 def _kubernetes() -> str:
-    data = base64.b64encode(os.urandom(18)).decode()
+    rng = random.Random(_SEED)
+    data = base64.b64encode(rng.randbytes(18)).decode()
     return f"apiVersion: v1\nkind: Secret\nmetadata:\n  name: x\ndata:\n  password: {data}\n"
 
 
 def _nuget() -> str:
-    word = "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(20))
+    rng = random.Random(_SEED)
+    word = "".join(rng.choice(string.ascii_letters + string.digits) for _ in range(20))
     return "<add key=" + '"ClearText' + 'Password" ' + "value=" + f'"{word}"' + " />\n"
 
 
