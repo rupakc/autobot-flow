@@ -3,7 +3,7 @@
 autobot-flow works with other agent frameworks in two directions.
 
 - **Use their parts.** A LangChain chat model becomes one of autobot-flow's models, and a LangChain tool becomes one of its tools. autobot-flow's own loop stays in charge, and the foreign object is only a function behind its gate.
-- **Let their agents use yours.** An agent that runs in LangChain, LangGraph or the OpenAI Agents SDK can call tools you choose. Each call is checked against your rules and saved before it runs.
+- **Let their agents use yours.** An agent that runs in LangChain or the OpenAI Agents SDK can call tools you choose. The same LangChain tools are what LangGraph agents accept, but no LangGraph agent has been run (LangGraph itself is untested). Each call is checked against your rules and saved before it runs.
 
 **Support level: contract-tested with fakes**, and also tested offline against the real libraries (below). Not tested with any real model provider or service.
 
@@ -12,7 +12,7 @@ autobot-flow works with other agent frameworks in two directions.
 | LangChain chat model as a model | use their parts | `langchain-core` 1.8.5 on 2026-12-01 |
 | LangChain tool as a tool | use their parts | `langchain-core` 1.8.5 on 2026-12-01 |
 | Tools for LangChain and LangGraph agents | let their agents use yours | `langchain-core` 1.8.5 on 2026-12-01 (LangGraph itself was not installed) |
-| Tools for OpenAI Agents SDK agents | let their agents use yours | `openai-agents` 0.26.1 on 2026-12-01 (construction and the handler; no agent run) |
+| Tools for OpenAI Agents SDK agents | let their agents use yours | `openai-agents` 0.26.2 on 2026-12-01 (construction and the handler; no agent run) |
 
 "Offline" means the tests use the libraries' own fake models and classes with sockets blocked. Run them with `make check-frameworks`.
 

@@ -85,6 +85,8 @@ Agents use [the same three JSON messages](Models#one-format-for-every-model) wit
 
 **Limits:** if the program stops before a reply is saved, it calls the model again. You may be charged twice, and the new reply may be different. [Code](https://github.com/rupakc/autobot-flow/blob/main/src/autobot_flow/harness/agent.py)
 
+The sandbox, document search and hill climbing are covered on their own pages: [Sandbox](Sandbox), [Document search](Retrieval) and [Evals](Evals).
+
 ## How the site demos are checked
 
 The site's demos use a small JavaScript copy of the rules and plan checks. Automated tests run the [same cases](https://github.com/rupakc/autobot-flow/blob/main/site/cases.json) in Python and JavaScript. The demos only include part of each feature. For example, `*` is the only wildcard they support.

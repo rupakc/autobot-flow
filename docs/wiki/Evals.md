@@ -2,6 +2,8 @@
 
 The AI review checks one run against your `evaluation` criteria. It can't tell you whether the workflow works well across many inputs. Evals can: you write cases, and `autobot-flow eval` scores the saved plan on all of them. `autobot-flow improve` can then try small changes to text you marked as tunable and keep a change only if the score goes up.
 
+**Tested with:** scripted and fake models only, not a real model provider.
+
 Nothing here changes your workflow by itself. `improve` writes a proposal, and only `autobot-flow adopt` replaces the saved plan.
 
 ## The eval file
@@ -47,7 +49,7 @@ Checks are deterministic. There are no regular expressions. Every check has an i
 | `equals` | The final output equals `value` exactly |
 | `field_equals` | The value at the dotted path `field` (such as `a.b.0`) equals `value` |
 | `matches_schema` | The output matches the JSON Schema, using the same offline checker as tool arguments |
-| `tool_called` | The tool finished at least `min` and at most `max` calls |
+| `tool_called` | The tool finished at least `min` (default 1) and at most `max` calls |
 | `tool_not_called` | The tool finished no calls |
 | `max_tool_calls` | All tools together finished at most `max` calls |
 | `review` | The existing AI reviewer answered yes for one of your `evaluation` criteria (give its exact text as `criterion`) |

@@ -15,6 +15,10 @@
 | `autobot-flow mcp pin [--server NAME]` | Start the configured MCP servers, list their tools and save them to the lock file. It never calls a tool. |
 | `autobot-flow mcp list` | Show the pinned MCP tools. It never connects. |
 | `autobot-flow answer ITEM_ID TEXT` | Answer a question, or use `done` or `retry` for an unclear change |
+| `autobot-flow sandbox` | Show what the command-tool sandbox can and can't enforce on this machine. See [Sandbox](Sandbox). |
+| `autobot-flow eval [--evals FILE] [--simulate]` | Score the saved plan against the cases in `autobot.evals.yaml`. `--simulate` uses fake models and tools and only checks the plumbing. See [Evals](Evals). |
+| `autobot-flow improve [--evals FILE] [--resume SESSION] [--replay SESSION]` | Hill-climb the plan fields you marked as tunable. It only writes a proposal. `--resume` continues a saved session and `--replay` recomputes saved decisions without model calls. `--simulate` is refused. See [Evals](Evals). |
+| `autobot-flow adopt SESSION` | Replace the saved plan with a session's best plan. See [Evals](Evals). |
 | `autobot-flow serve [--host HOST] [--port PORT] [--state-dir DIR] [--workers N] [--drain-seconds S] [--allow-fully-autonomous] [--require-no-holds] [--no-auth] [--check] [--probe URL]` | Run the saved plan as a service. See [Deployment](Deployment). |
 
 Put options after the command:

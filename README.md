@@ -1,5 +1,10 @@
 # autobot-flow
 
+[![PyPI version](https://img.shields.io/pypi/v/autobot-flow.svg)](https://pypi.org/project/autobot-flow/)
+[![Python versions](https://img.shields.io/pypi/pyversions/autobot-flow.svg)](https://pypi.org/project/autobot-flow/)
+[![CI](https://github.com/rupakc/autobot-flow/actions/workflows/ci.yml/badge.svg)](https://github.com/rupakc/autobot-flow/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 **Describe a workflow in plain text. A team of AI agents plans it and runs it.**
 
 You write a goal. autobot-flow works out which agents and steps it needs, lets you try the plan
@@ -16,14 +21,24 @@ service (`autobot-flow serve`, standard library only) that holds anything needin
 
 ## Install
 
-You need Python 3.11 or newer. Install the wheel from the
-[v0.9.0 release](https://github.com/rupakc/autobot-flow/releases/tag/v0.9.0):
+You need Python 3.11 or newer.
 
 ```
-pip install https://github.com/rupakc/autobot-flow/releases/download/v0.9.0/autobot_flow-0.9.0-py3-none-any.whl
+pip install autobot-flow
 ```
 
-It isn't on PyPI yet.
+The base install depends only on `pydantic`, `PyYAML` and `jsonschema` — no provider, framework or
+cloud SDK, and no telemetry. Optional features live behind extras:
+
+| Extra | Install | Adds |
+|---|---|---|
+| `mcp` | `pip install "autobot-flow[mcp]"` | tools from MCP servers |
+| `retrieval-local` | `pip install "autobot-flow[retrieval-local]"` | local embeddings for document search |
+| `langchain` | `pip install "autobot-flow[langchain]"` | LangChain chat models and tools |
+| `openai-agents` | `pip install "autobot-flow[openai-agents]"` | a governed toolbox for the OpenAI Agents SDK |
+
+Every [release](https://github.com/rupakc/autobot-flow/releases) also attaches a built wheel if you
+prefer to pin to one.
 
 ## Try it in two minutes
 
@@ -149,6 +164,23 @@ autobot-flow resume RUN_ID
 If a change was interrupted or failed with an unexpected error, autobot-flow **never repeats it by
 itself**. It asks whether the change happened: answer `done` if it did, or `retry` if it didn't.
 
+## Run as a service
+
+`autobot-flow serve` runs the saved plan behind a small HTTP API (standard library only, no new
+dependency). Callers submit runs, poll status, and answer anything a run holds for a person, over the
+same rules, approvals and records as the CLI.
+
+```
+autobot-flow serve --check                 # show what would be held for a person, then exit
+autobot-flow serve                          # bind 127.0.0.1:8080; prints a bearer token
+autobot-flow serve --require-no-holds       # refuse to start if any tool would always need a person
+```
+
+It binds `127.0.0.1:8080` by default and prints a bearer token the client must send; `--no-auth`
+drops tokens for loopback-only use. A fully-autonomous plan must be confirmed with
+`--allow-fully-autonomous`. For containers and Kubernetes, see the `Dockerfile`, `deploy/compose.yaml`
+and `deploy/kubernetes.yaml`, and the [Deployment wiki page](https://github.com/rupakc/autobot-flow/wiki/Deployment).
+
 ## Models
 
 See [docs/models.md](docs/models.md) for the supported providers and coding agents, setup steps, and
@@ -158,9 +190,9 @@ so you can mix models in one workflow.
 ## Good to know
 
 - Your `@tool` functions are ordinary Python code. They run with your permissions, not in a sandbox
-  (command and code tools can run under limits, see below; that is a resource and accident guard, not
-  a security boundary). Planning
-  and simulation import your tool files, but simulation doesn't call the tool functions.
+  (command and code tools can run under limits — see [Sandbox](#sandbox) — but that is a resource and
+  accident guard, not a security boundary). Planning and simulation import your tool files, but
+  simulation doesn't call the tool functions.
 - Simulation checks the plan's structure, rules and order. It can't tell you whether a model will do
   good work, or whether your tools work.
 - The AI review is an opinion, not proof. A run can be `completed` even if a check failed, so read
@@ -173,9 +205,11 @@ so you can mix models in one workflow.
 ## MCP tools
 
 Optional: `pip install "autobot-flow[mcp]"`. Use tools from MCP servers under the same rules,
-approvals, records and simulation. See the [MCP wiki page](https://github.com/rupakc/autobot-flow/wiki/MCP).
-Tested with a fake connection and with a local stdio test server built with the official SDK, on
-2026-12-01 and `mcp` 2.3.0. Not tested with any third-party server.
+approvals, records and simulation. Pin a server's tools for review with `autobot-flow mcp pin` and
+see what's pinned with `autobot-flow mcp list`. See the
+[MCP wiki page](https://github.com/rupakc/autobot-flow/wiki/MCP). Tested with a fake connection and
+with a local stdio test server built with the official SDK, on 2026-12-01 and `mcp` 2.3.0. Not tested
+with any third-party server.
 
 ## Document search
 
@@ -217,14 +251,18 @@ replaces the saved plan. See the [Evals wiki page](https://github.com/rupakc/aut
 Optional: `pip install "autobot-flow[langchain]"` or `"autobot-flow[openai-agents]"`. Use a LangChain chat
 model or tool in autobot-flow, or let LangChain, LangGraph and OpenAI Agents SDK agents call chosen
 autobot-flow tools through a governed toolbox, so each call still passes the rules and is recorded. Tested
-with fakes and offline against langchain-core 1.8.5 and openai-agents 0.26.1, not with a live provider.
+with fakes and offline against langchain-core 1.8.5 and openai-agents 0.26.2, not with a live provider.
 LangChain tools whose schemas use JSON Schema keywords outside the supported subset (such as `pattern` or
 `oneOf`) are rejected when wrapped. See the [Frameworks wiki page](https://github.com/rupakc/autobot-flow/wiki/Frameworks).
 
 ## What's next
 
-Adapters for more agent frameworks and cloud deployment. See the [first release plan](docs/mvp/v0.1.0.md) and the
-[full design](docs/superpowers/specs/2026-11-30-autobot-flow-design.md).
+The six planned features — MCP tools, document search, the sandbox, evals and hill climbing, the
+HTTP service, and the LangChain and OpenAI Agents adapters — have all shipped. Next up: adapters for
+more frameworks (CrewAI, LlamaIndex, Pydantic AI), cloud-specific templates, a Postgres store, and
+more testing against live providers. See the
+[Roadmap](https://github.com/rupakc/autobot-flow/wiki/Roadmap) and the [CHANGELOG](CHANGELOG.md), or
+the [full design](docs/superpowers/specs/2026-11-30-autobot-flow-design.md) for the original vision.
 
 ## Contribute
 

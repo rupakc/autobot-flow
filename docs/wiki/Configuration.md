@@ -40,6 +40,8 @@ budget: {model_calls: 50, minutes: 10}
 | `labels` | None | Your own levels. Set `low` and `high` to `run` or `ask`. You can't change the built-in ones. |
 | `rules` | None | Rules for any tool. |
 | `reads` | None | Rules that only apply to tools marked as reads. |
+| `knowledge` | None | Local document sources for the built-in `retrieve` tool. See [Document search](Retrieval). |
+| `sandbox` | Defaults | Limits for command and code tools. See [Sandbox](Sandbox). |
 | `budget` | No limits | See below. |
 
 You can also use a `.md` or `.txt` file that contains only the goal. It can't name a model, so pass one using the [Python API](Python-API).
@@ -66,6 +68,6 @@ If you change the goal, inputs, outputs, evaluation or list of tool files, make 
 
 A resumed run keeps the goal, plan, rules, autonomy and configured models it started with. It uses your **current tool code**. If you passed tools or models in Python, pass them again when you resume.
 
-## Settings that don't work yet
+## Reserved settings (rejected for now)
 
 `scenarios`, `verification.allow_model_checks`, `amendments: ask` and `on_expired: stop` give an `E_UNAVAILABLE` error. Unsupported rule settings, such as `limit`, also give an error instead of being ignored.

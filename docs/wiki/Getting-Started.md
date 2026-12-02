@@ -1,9 +1,19 @@
 # Getting started
 
-You need Python 3.11 or newer. autobot-flow isn't on PyPI yet, so install it from GitHub:
+You need Python 3.11 or newer. Install autobot-flow from PyPI, ideally in a virtual environment (or with `pipx`):
 
 ```sh
-pip install https://github.com/rupakc/autobot-flow/releases/download/v0.9.0/autobot_flow-0.9.0-py3-none-any.whl
+pip install autobot-flow
+autobot-flow --version
+```
+
+The base install needs only pydantic, PyYAML and jsonschema. Optional extras add more:
+
+```sh
+pip install "autobot-flow[mcp]"              # MCP tools
+pip install "autobot-flow[retrieval-local]"  # a local embedding model for document search
+pip install "autobot-flow[langchain]"        # LangChain adapters
+pip install "autobot-flow[openai-agents]"    # OpenAI Agents SDK adapter
 ```
 
 ## Try the example
@@ -37,4 +47,4 @@ The example finds decisions and action items in parallel, then combines them and
 5. Run `autobot-flow simulate`. Check the approvals, blocked calls and warnings.
 6. Run `autobot-flow run`. Add `--input NAME=VALUE` for each input.
 
-To start safely, use a test account and choose `supervised`. It asks before every change, unless every rule that matches the change has `approval: never`.
+To start safely, use a test account and choose `supervised`. It asks before every change, unless every rule that matches the change has `approval: never`. See [Autonomy and rules](Autonomy-and-Rules).

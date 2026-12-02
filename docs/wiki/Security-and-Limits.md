@@ -8,7 +8,6 @@
 - **Saved runs aren't encrypted.** Protect `.autobot-flow/runs.db`. Don't put passwords or API keys in inputs or tool results.
 - **Text can mislead agents.** Emails, documents and web pages may contain harmful instructions. Agents are told to treat them only as information, but that doesn't always work. Use narrow rules, and ask before important changes.
 - **Coding agents need extra care.** Their own tools don't go through your rules. See [Models](Models#coding-agents).
-
 - **MCP servers run code and write their own descriptions.** Starting a server command runs it with your permissions, and a model reads the server's tool descriptions. See [MCP tools](MCP).
 
 ## What it doesn't guarantee
@@ -18,7 +17,6 @@
 - A change isn't guaranteed to happen exactly once. See [Runs and recovery](Runs-and-Recovery).
 - Calls already in progress can go slightly over a limit. Stopping a run may not stop a normal tool that's already running.
 - SQLite is for use on one computer. Running across several servers isn't supported.
-
 - `autobot-flow serve` speaks plain HTTP. TLS is your responsibility: put it behind a reverse proxy or ingress that terminates TLS. The service applies the same rules and records as the command line, and holds anything that needs a person. See [Deployment](Deployment).
 
 ## Safer defaults
@@ -32,7 +30,7 @@
 
 To report a security problem, follow the [security policy](https://github.com/rupakc/autobot-flow/blob/main/SECURITY.md). Don't include private details in a public issue.
 
-## Be careful
+## MCP servers
 
 - Only list MCP servers you trust. `autobot-flow mcp pin` and every run start your configured commands with your permissions, outside the sandbox.
 - Read the tool descriptions that `mcp pin` prints before agents use them. A description can mislead an agent.

@@ -7,7 +7,7 @@ A **command tool** runs a fixed command with the model's argument values filled 
 > **The default sandbox is a resource and accident guard, not a security boundary.**
 > Using only the Python standard library it can limit wall-clock time, CPU time, address space (Linux only), written file size, open files and captured output. It runs the command in a new temporary directory with a minimal environment, rejects path arguments outside folders you named, and kills the whole process group when a limit is hit.
 > It does **not** stop a process from reading or writing any file your account can reach, using the network, signalling other processes of your account, escaping its process group, or exploiting the operating system. Hostile or model-written code needs a real isolation backend (a container runtime you install). Even then, containers reduce risk and do not guarantee isolation.
-> Limits that the operating system cannot enforce are reported as **not enforced**, in the run record and in `check` and simulation output. They are never silently skipped.
+> Limits that the operating system cannot enforce are reported as **not enforced**, in the run record, in `autobot-flow sandbox` and in simulation output. They are never silently skipped.
 
 Ordinary `@tool` functions are **not** sandboxed. They run in your process and stay trusted code.
 

@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>autobot-flow: describe a workflow and let AI agents run it</title>
 <meta name="description" content="An open-source Python package. Describe a workflow, rehearse it without calling any models, and decide what AI agents can do on their own.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="autobot-flow: describe a workflow and let AI agents run it">
+<meta property="og:description" content="An open-source Python package. Describe a workflow, rehearse it without calling any models, and decide what AI agents can do on their own.">
 <meta name="theme-color" content="#0a4f78">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
@@ -219,15 +222,24 @@
   <div class="split">
     <div>
       <h3>Available in 0.9.0</h3>
-      <p>Planning, rehearsal, parallel runs, pause and resume, autonomy rules, usage limits and AI review. You can use it from the command line or Python, with your own Python functions as tools. MCP tools are an optional extra, tested only with a fake connection and a local test server, not with any third-party server. Document search is built in: agents can search files in your workflow folder, with word matching by default and optional embedding backends. It is tested with made-up documents and stand-in embedders, not a real embedding server. Command and code tools can run in a sandbox with limits; it is a resource and accident guard, not a security boundary. A service mode (<code>autobot-flow serve</code>) runs the saved plan over HTTP and holds anything that needs a person; example Compose and Kubernetes files are included, and the Kubernetes one is not tested on a live cluster. Evals and a hill climb score the saved plan and search plan text the author marks as tunable; it is a local search that can get stuck, a failed run scores 0, and it only writes a proposal.</p>
+      <p>Planning, rehearsal, parallel runs, pause and resume, autonomy rules, usage limits and AI review. You can use it from the command line or Python, with your own Python functions as tools. The features below are listed with the version that added them.</p>
+      <ul>
+        <li><a href="https://github.com/rupakc/autobot-flow/wiki/MCP">MCP tools</a> (0.3.0, extra <code>mcp</code>). Tested only with a fake connection and a local test server, not with any third-party server.</li>
+        <li><a href="https://github.com/rupakc/autobot-flow/wiki/Retrieval">Document search</a> (0.5.0). Agents search files in your workflow folder, with word matching by default and optional embedding backends (extra <code>retrieval-local</code>). Tested with made-up documents and stand-in embedders, not a real embedding server.</li>
+        <li><a href="https://github.com/rupakc/autobot-flow/wiki/Sandbox">Sandbox</a> (0.5.0). Command and code tools can run with limits; it is a resource and accident guard, not a security boundary.</li>
+        <li><a href="https://github.com/rupakc/autobot-flow/wiki/Evals">Evals and hill climbing</a> (0.6.0). Score the saved plan and search plan text the author marks as tunable. It is a local search that can get stuck, a failed run scores 0, and it only writes a proposal. Tested with scripted and fake models.</li>
+        <li><a href="https://github.com/rupakc/autobot-flow/wiki/Deployment">Service mode</a> (0.7.0). <code>autobot-flow serve</code> runs the saved plan over HTTP and holds anything that needs a person. Example Compose and Kubernetes files are included; the Kubernetes one is not tested on a live cluster.</li>
+        <li><a href="https://github.com/rupakc/autobot-flow/wiki/Frameworks">Framework adapters</a> (0.8.0, extras <code>langchain</code> and <code>openai-agents</code>). Use a LangChain chat model or tool in autobot-flow, or let LangChain and OpenAI Agents SDK agents call chosen tools through your rules. Tested offline with fakes against langchain-core 1.8.5 and openai-agents 0.26.2. LangGraph itself was not tested.</li>
+      </ul>
+      <p>Install extras with, for example, <code>pip install "autobot-flow[mcp]"</code>. The base install needs only pydantic, PyYAML and jsonschema.</p>
     </div>
     <div>
       <h3>Not available yet</h3>
-      <p>Adapters for other agent frameworks, cloud-specific templates and Postgres. These are planned.</p>
+      <p>Adapters for more frameworks (such as CrewAI, LlamaIndex and Pydantic AI), cloud-specific templates and Postgres. These are planned.</p>
     </div>
     <div>
       <h3>Tested so far</h3>
-      <p>Only Claude Code has been tested with the real service. The other model connections have been tested with fake servers or commands. Your Python tools run with your own permissions, not in a sandbox. Command and code tools can run under limits, which is a resource and accident guard, not a security boundary.</p>
+      <p>Only Claude Code has been tested with the real service. The other model connections, and the MCP, search, evals and framework features, have been tested with fake servers, commands or models. Your Python tools run with your own permissions, not in a sandbox. Command and code tools can run under limits, which is a resource and accident guard, not a security boundary.</p>
     </div>
   </div>
 </section>
@@ -235,10 +247,10 @@
 <section id="start" class="start" aria-labelledby="start-title">
   <div class="intro">
     <h2 id="start-title">Run your first workflow</h2>
-    <p>You need Python 3.11 or newer. The rehearsal is free and doesn't need a model. To do a real run, set up a supported model first. This example uses Claude Code.</p>
+    <p>You need Python 3.11 or newer. Install from <a href="https://pypi.org/project/autobot-flow/">PyPI</a>, then check it with <code>autobot-flow --version</code>. The rehearsal is free and doesn't need a model. To do a real run, set up a supported model first. This example uses Claude Code.</p>
   </div>
   <div class="code-block">
-    <pre><code id="install-code">pip install https://github.com/rupakc/autobot-flow/releases/download/v0.9.0/autobot_flow-0.9.0-py3-none-any.whl
+    <pre><code id="install-code">pip install autobot-flow
 mkdir demo
 cd demo
 autobot-flow init --model claude-code:sonnet
@@ -252,7 +264,7 @@ autobot-flow run</code></pre>
 
 <footer>
   <p>autobot-flow is open source under the MIT license. Made by Rupak Chakraborty.</p>
-  <p><a href="docs.html">Docs</a> <a href="https://github.com/rupakc/autobot-flow/wiki">Wiki</a> <a href="https://github.com/rupakc/autobot-flow/releases">Releases</a> <a href="https://github.com/rupakc/autobot-flow/issues">Report a problem</a></p>
+  <p><a href="docs.html">Docs</a> <a href="https://github.com/rupakc/autobot-flow/wiki">Wiki</a> <a href="https://github.com/rupakc/autobot-flow/releases/tag/v0.9.0">0.9.0 release</a> <a href="https://github.com/rupakc/autobot-flow/releases">Releases</a> <a href="https://pypi.org/project/autobot-flow/">PyPI</a> <a href="https://github.com/rupakc/autobot-flow/issues">Report a problem</a></p>
 </footer>
 </body>
 </html>

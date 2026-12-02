@@ -4,10 +4,10 @@
 
 ## Project
 
-`autobot-flow` (import `autobot_flow`, CLI `autobot-flow`, added later) turns plain-text workflow
+`autobot-flow` (import `autobot_flow`, CLI `autobot-flow`) turns plain-text workflow
 descriptions into safe, tested agent workflows. Core principle: models propose; deterministic code
 validates, authorizes, records and decides. The design is in `docs/superpowers/specs/`; the plan
-is in `docs/superpowers/plans/`. The project is pre-release.
+is in `docs/superpowers/plans/`. The project is public and pre-1.0 (current release 0.9.0, on PyPI).
 
 ## Hard constraints
 
@@ -15,7 +15,7 @@ is in `docs/superpowers/plans/`. The project is pre-release.
 - Base dependencies are only `pydantic>=2.7,<3`, `PyYAML>=6,<7` and `jsonschema>=4.21,<5`. No
   provider, framework or cloud SDK in the base install, and no telemetry. Test tools go in the
   `dev` dependency group.
-- MIT license, owner Rupak Chakraborty. The repository is public or will be: nothing
+- MIT license, owner Rupak Chakraborty. The repository is public: nothing
   organization-specific may appear in code, docs, fixtures, filenames, commit messages or history.
   The private term list lives outside the repo (`~/.autobot-flow-private/terms.txt` or the
   `AUTOBOT_FLOW_PRIVATE_TERMS_FILE` / `AUTOBOT_FLOW_PRIVATE_TERMS` variables). Never open, print,
@@ -34,7 +34,7 @@ is in `docs/superpowers/plans/`. The project is pre-release.
 
 - `make check`: format check, lint, strict types, import rules, tests with at least 95% branch
   coverage, private-term scan.
-- `make prepush [REFS="main refs/tags/v0.1.0"]` (runs `scripts/prepush.py`): runs the real
+- `make prepush [REFS="main refs/tags/v0.9.0"]` (runs `scripts/prepush.py`): runs the real
   gitleaks tests first; needs a clean tree and complete local history; scans the resolved IDs of
   the listed branches/tags for private terms and for secrets under five file names (see CONTRIBUTING.md;
   reviewed false positives live in `.gitleaks-reviewed.toml`, every entry needs owner review).
@@ -42,6 +42,9 @@ is in `docs/superpowers/plans/`. The project is pre-release.
   printed IDs: `git push origin <object-id>:<full-destination-ref>`.
 
 ## Workflow: Elephant-Goldfish cycle
+
+Plan the whole milestone up front (the elephant), then build and review it in small, independently
+checked steps (the goldfish):
 
 1. Write the milestone plan, acceptance checks and failure cases without product code.
 2. A fresh reviewer with no context reads only the document. Fix blockers and major gaps, then use
@@ -59,7 +62,7 @@ Commits use Conventional Commits.
 - Check account usage before each agent batch, during long batches and at milestones.
 - Stop starting new work at 75% of the 5-hour window or 60% of the week. Other work in the main
   session may continue; independent reviews wait, and nothing needing one is marked complete.
-- run at most two development agents at once, with narrow tasks and short summaries. Check memory
+- Run at most two development agents at once, with narrow tasks and short summaries. Check memory
   and CPU first.
 - Never use paid extra usage to get past a limit.
 
@@ -67,7 +70,7 @@ Commits use Conventional Commits.
 
 - Scan before every push: run `make prepush` on a clean tree.
 - Watch CI after every push to the end, and fix failures before starting the next task.
-- Ask the owner before the first public push and before any release (GitHub release or PyPI).
+- Ask the owner before any release (GitHub release or PyPI).
 - Never change repository settings, secrets or tags without the owner's approval.
 
 ## When unsure

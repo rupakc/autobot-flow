@@ -25,6 +25,7 @@ In each step, the fake agent tries up to 15 of its agent's tools, using example 
 - `blocked`: calls your rules would block
 - `warnings`: skipped tools, or tools it couldn't make example values for
 - `errors`: steps that failed
+- `sandbox`: limits the sandbox can't enforce on this machine
 
 ## What it can't tell you
 
@@ -34,5 +35,7 @@ In each step, the fake agent tries up to 15 of its agent's tools, using example 
 - How long a real run will take, how much it will cost or the exact order in which parallel steps will finish
 
 With MCP tools, simulation uses the pinned list in `autobot.mcp.lock.json`. It never starts a server or calls one, so it can't show whether a server works. See [MCP tools](MCP).
+
+`autobot-flow eval --simulate` and `autobot-flow serve --check` give related forecasts: the first checks that an eval suite loads and grades, and the second shows what a service would hold. See [Evals](Evals) and [Deployment](Deployment).
 
 Simulation still loads your tool files, so **their top-level code runs**. After a simulation, try the workflow with test accounts before using real ones.

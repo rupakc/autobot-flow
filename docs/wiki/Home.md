@@ -2,7 +2,7 @@
 
 **Describe a workflow in plain text. A team of AI agents plans it and runs it, and you decide what they can do on their own.**
 
-This wiki covers version 0.9.0, an early release. Config files and the Python API may change before 1.0. To try the interactive demos, visit the [project site](https://rupakc.github.io/autobot-flow/).
+This wiki covers version 0.9.0, an early release. Config files and the Python API may change before 1.0. Install it with `pip install autobot-flow`. To try the interactive demos, visit the [project site](https://rupakc.github.io/autobot-flow/).
 
 ## Start here
 
@@ -12,6 +12,9 @@ This wiki covers version 0.9.0, an early release. Config files and the Python AP
 | Write my own workflow | [Configuration](Configuration) and [Tools](Tools) |
 | Control what agents can do | [Autonomy and rules](Autonomy-and-Rules) |
 | Understand how it works | [Architecture](Architecture) and [Algorithms](Algorithms) |
+| Use MCP tools | [MCP tools](MCP) |
+| Use LangChain or OpenAI Agents | [Other agent frameworks](Frameworks) |
+| See what's planned | [Roadmap](Roadmap) |
 | Let agents search documents | [Document search](Retrieval) |
 | Run command or code tools with limits | [Sandbox](Sandbox) |
 | Score a workflow and search for a better plan | [Evals](Evals) |
@@ -44,7 +47,7 @@ Models suggest what to do. Ordinary code checks it, decides whether it's allowed
 
 **Also available:** a service. `autobot-flow serve` runs the saved plan as an HTTP service with a queue that resumes after a restart. Actions that need a person are held and are never answered by the service. A Dockerfile and example Compose and Kubernetes files are included; the Kubernetes example is not tested on a live cluster. See [Deployment](Deployment).
 
-**Also available:** adapters for LangChain and the OpenAI Agents SDK, as optional extras (`langchain`, `openai-agents`). Use a LangChain chat model or tool in autobot-flow, or let LangChain, LangGraph and OpenAI Agents SDK agents call chosen autobot-flow tools through the same rules and records. Tested with fakes and offline against langchain-core 1.8.5 and openai-agents 0.26.1, not with a live provider. LangChain tools whose schemas use unsupported JSON Schema keywords (such as `pattern` or `oneOf`) are rejected when wrapped. See [Other agent frameworks](Frameworks).
+**Also available:** adapters for LangChain and the OpenAI Agents SDK, as optional extras (`langchain`, `openai-agents`). Use a LangChain chat model or tool in autobot-flow, or let LangChain, LangGraph and OpenAI Agents SDK agents call chosen autobot-flow tools through the same rules and records. Tested with fakes and offline against langchain-core 1.8.5 and openai-agents 0.26.2, not with a live provider. LangChain tools whose schemas use unsupported JSON Schema keywords (such as `pattern` or `oneOf`) are rejected when wrapped. See [Other agent frameworks](Frameworks).
 
 **Not available yet:** adapters for other frameworks (CrewAI, LlamaIndex and others), cloud-specific templates and Postgres. See the [roadmap](Roadmap).
 

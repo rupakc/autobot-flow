@@ -15,6 +15,10 @@ flowchart LR
     X --> T[Tools]
     R <--> D[(SQLite)]
     R --> V[AI review]
+    A -. optional .-> K[Document search and sandbox]
+    A -. optional .-> MCP[MCP servers]
+    SV[HTTP service] --> R
+    E[Evals] --> R
 ```
 
 **Models suggest what to do. Ordinary code checks, controls and records it.** This reduces how much you need to trust a model. But models still choose tool arguments and write the results, so checks and approvals don't guarantee good work.
@@ -26,7 +30,7 @@ flowchart LR
 3. `Runner` starts each step when everything it's waiting for is done.
 4. Each agent gets its task, the workflow goal, your inputs and planning answers, and the outputs of the steps it waits for. If it's the result step, it also gets the expected outputs. It can only use the tools in its plan.
 5. For each tool call, the runner checks the arguments, then your rules. If needed, it asks you. Before the tool runs, it checks the limit on tool calls and saves the call. Afterwards, it saves the result.
-6. After every step finishes, the reviewer checks the result if you set `evaluation`. The result and review are saved.
+6. After all steps finish, the reviewer checks the result if you set `evaluation`. The result and review are saved.
 
 ## Parts of the code
 
@@ -40,9 +44,13 @@ flowchart LR
 | [`adapters`](https://github.com/rupakc/autobot-flow/tree/main/src/autobot_flow/adapters) | Connects to APIs and coding agents. |
 | [`store`](https://github.com/rupakc/autobot-flow/tree/main/src/autobot_flow/store) | Saves runs in SQLite. |
 | [`service`](https://github.com/rupakc/autobot-flow/tree/main/src/autobot_flow/service) | Runs the saved plan as an HTTP service with a SQLite-backed queue. Only the command line imports it. |
+| [`retrieval`](https://github.com/rupakc/autobot-flow/tree/main/src/autobot_flow/retrieval) | Searches documents for the built-in `retrieve` tool. See [Document search](Retrieval). |
+| [`sandbox`](https://github.com/rupakc/autobot-flow/tree/main/src/autobot_flow/sandbox) | Runs command and code tools as child processes under limits. See [Sandbox](Sandbox). |
+| [`evals`](https://github.com/rupakc/autobot-flow/tree/main/src/autobot_flow/evals) | Scores plans against cases and searches for better ones. See [Evals](Evals). |
+| [`adapters/frameworks`](https://github.com/rupakc/autobot-flow/tree/main/src/autobot_flow/adapters/frameworks) | Connects LangChain and the OpenAI Agents SDK. See [Other agent frameworks](Frameworks). |
 | [`app`](https://github.com/rupakc/autobot-flow/tree/main/src/autobot_flow/app) | Includes the runner, simulator, Python API and command-line tool. |
 
-`kernel`, `effects` and `testing` are empty folders for future work. Import rules are checked automatically.
+`kernel`, `effects` and `testing` are reserved folders that are currently empty. Import rules are checked automatically.
 
 ## Design choices
 

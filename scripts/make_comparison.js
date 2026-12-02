@@ -19,7 +19,7 @@ const lines = [
   "| Question | autobot-flow 0.9.0 |", "|---|---|",
   ...Object.entries(questions).map(([key, question]) => `| ${question} | ${autobot[key]} |`), "",
   "## When another tool may be a better choice", "",
-  "autobot-flow is new, and only Claude Code has been tested with the real service. It has MCP " +
+  "autobot-flow is new, and only the Claude Code command connection has been tested against a real provider. It has MCP " +
   "tools, tested only with a fake connection and a local test server, not with any third-party " +
   "server. It has document search, tested only with made-up documents and stand-in embedders. It has a sandbox for command and code tools, which is a resource and accident guard, not a security boundary. It can run as a service and in a container (the Kubernetes example is not tested on a live cluster), but it has no cloud-specific templates yet. If you need that today, or " +
   "workflows that run across several servers, another tool may suit you better.", "",

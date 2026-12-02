@@ -43,8 +43,9 @@ Claude Code (uses your normal `claude` login, no API key):
 # autobot.yaml: models: {default: "claude-code:default"}      (or claude-code:<model>)
 ```
 
-From Python: `create_model("openai:<model-name>")` returns a model; `available()` lists each provider
-with `ready` and a `hint`. It only looks at environment variables and installed commands.
+From Python: `from autobot_flow.adapters.registry import create_model, available`. Then
+`create_model("openai:<model-name>")` returns a model, and `available()` lists each provider with
+`ready` and a `hint`. It only looks at environment variables and installed commands.
 
 ## How each one is called
 
@@ -125,8 +126,9 @@ Claude Code reports `total_cost_usd` even on a subscription, so the cost in a `C
 
 ## Limits
 
-- Live tests: only Claude Code (Perplexity and OpenCode were not available on this machine). Everything else was tested against a local fake server or a fake
-  command written from the docs below, not against the real service.
+- Live tests: only `claude-code` has been tested against the real command. Everything else was
+  tested against a local fake server or a fake command written from the docs below, not against the
+  real service.
 - `perplexity`: the Sonar chat-completions API is not used. Its migration page says support ended on
   2026-09-27 and that requests are being moved onto the Agent API. The Agent API docs do not list
   `incomplete_details` values, refusal shapes, or the error codes (401, 429, 5xx), so those are
@@ -136,7 +138,7 @@ Claude Code reports `total_cost_usd` even on a subscription, so the cost in a `C
 - `qwen`: the Alibaba docs give a workspace-specific base URL, so you must supply it. The docs were
   inconsistent about which region a URL belongs to; check yours in the console.
 - `gemini` (OpenAI-compatible endpoint): JSON mode, usage fields and error format are not documented
-  on the page I read. Usage is read if present.
+  on the page checked. Usage is read if present.
 - `gemini-cli` and `qwen-code`: the docs do not list token fields, so token counts are `None`. For
   `qwen`, the docs list `plan` as a value of `--approval-mode` and call plan mode read-only, but do
   not show the flag selecting it in headless mode. Treat that as unconfirmed. Gemini plan mode can
@@ -148,13 +150,13 @@ Claude Code reports `total_cost_usd` even on a subscription, so the cost in a `C
   names are the ones autobot-flow reads (DashScope's docs use `DASHSCOPE_API_KEY`).
 - Windows: a `.cmd` launcher is run by name with only fixed options and a model name limited to
   letters, digits and `. _ : / @ + -`. The prompt never goes on the command line. The Windows
-  process-tree stop (`taskkill /T /F`) was not run here.
+  process-tree stop (`taskkill /T /F`) is not exercised by the automated tests.
 
 ## Sources checked (2026-12-01)
 
 - Anthropic Messages API: https://platform.claude.com/docs/en/api/messages and
-  https://platform.claude.com/docs/en/api/errors (also the `claude-api` skill's curl examples for
-  the `x-api-key` and `anthropic-version` headers)
+  https://platform.claude.com/docs/en/api/errors (for the `x-api-key` and `anthropic-version`
+  headers)
 - OpenAI Chat Completions: https://developers.openai.com/api/reference/resources/chat
 - Gemini OpenAI compatibility: https://aistudio.google.com/docs/openai
 - DeepSeek JSON mode: https://api-docs.deepseek.com/guides/json_mode

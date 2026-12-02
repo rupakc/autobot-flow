@@ -47,6 +47,12 @@ async def add_note(order_id: str, text: str) -> str:
 
 Tools from MCP servers can be used too, as `mcp.<server>.<tool>`. See [MCP tools](MCP).
 
+## Other kinds of tools
+
+- Command and code tools run as child processes under limits. See [Sandbox](Sandbox).
+- The built-in `retrieve` tool searches the documents you list under `knowledge`. See [Document search](Retrieval).
+- LangChain tools can be wrapped and used as tools. See [Other agent frameworks](Frameworks).
+
 ## Security
 
 `@tool` functions are normal Python code and run with your permissions, not in a sandbox. Command and code tools can run as child processes under limits; see [Sandbox](Sandbox). Stopping a run kills a sandboxed process group. The sandbox is a resource and accident guard, not a security boundary. Every command that opens a workflow also runs the top-level code in its tool files, including `plan`, `simulate` and `status`. Keep changes inside tool functions, and only use files you trust.

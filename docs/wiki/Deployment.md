@@ -60,7 +60,7 @@ docker build -t autobot-flow:local .
 - It builds in two stages from `python:3.12-slim`. Set another base with `--build-arg PYTHON_IMAGE=...`; pinning it by digest is advised.
 - It runs as user ID 10001, not root. `/data` is the state directory and the only writable path; keep it on a local disk, not a network filesystem.
 - It listens on `0.0.0.0:8080` inside the container. Because that isn't loopback, `serve` exits with code 2 unless `AUTOBOT_FLOW_SERVICE_TOKEN` (or the `_FILE` form) is set.
-- The health check runs `python -m autobot_flow serve --probe`, which asks `/healthz`; no `curl` is needed.
+- The health check runs `python -m autobot_flow serve --probe http://127.0.0.1:8080`, which asks `/healthz`; no `curl` is needed.
 - It stops on SIGTERM and waits up to 30 seconds (`--drain-seconds`) for running steps. Give the container more than that: `docker stop --time 40`. Docker's default of 10 seconds ends a long step with SIGKILL.
 
 Mount your workflow folder (`autobot.yaml`, `autobot.plan.json`, tool files) read-only at `/workflow`, or copy it in a derived image:
@@ -124,9 +124,9 @@ JSON in, JSON out. Errors look like `{"error": {"code": "...", "message": "..."}
 | `GET /healthz` | none | `{"status": "ok"}` |
 | `GET /readyz` | none | `{"ready": true, "held_items": N}`, or 503 while draining |
 | `GET /v1/info` | submit | version, autonomy, input names, tool forecast, whether answering is on |
-| `POST /v1/runs` | submit | body `{"inputs": {...}}`; optional `Idempotency-Key` header; 202 with `run_id`, `status`, `active`, `warnings` |
+| `POST /v1/runs` | submit | body `{"inputs": {...}}`; optional `Idempotency-Key` header; 202 (200 when the key repeats an existing run) with `run_id`, `status`, `active`, `warnings` |
 | `GET /v1/runs` | submit | recent runs (`?limit=`, 1 to 200, default 50) |
-| `GET /v1/runs/{id}` | submit | status, steps, usage, review, `output` once completed, open items; step error text and the `errors` map only for operate (details only for operate) |
+| `GET /v1/runs/{id}` | submit | status, steps, usage, review, `output` once completed, open items; step error text and the `errors` map are included only for the operate scope |
 | `GET /v1/items` | submit | open items (details only for operate) |
 | `POST /v1/items/{id}/answer` | operate | body `{"answer": "approve"}`; checked the same way as `autobot-flow approve` |
 | `POST /v1/runs/{id}/resume` | operate | puts a `failed` run back in the queue; 409 for any other run |

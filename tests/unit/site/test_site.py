@@ -10,7 +10,6 @@ from typing import Any
 
 import pytest
 
-import autobot_flow
 from autobot_flow.authority.policy import Policy
 from autobot_flow.spec.config import WorkflowConfig
 from autobot_flow.spec.flow import FlowPlan, check_plan
@@ -147,14 +146,9 @@ def test_wiki_and_repo_links_work() -> None:
 
 
 def test_install_commands_use_this_version() -> None:
-    version = autobot_flow.__version__
-    wheel = f"/v{version}/autobot_flow-{version}-py3-none-any.whl"
-    for path in (
-        ROOT / "README.md",
-        SITE / "index.html",
-        SITE / "docs.html",
-        WIKI / "Getting-Started.md",
-    ):
+    for path in (ROOT / "README.md", SITE / "index.html", SITE / "docs.html"):
         text = path.read_text(encoding="utf-8")
-        assert wheel in text
-        assert len(re.findall(r"autobot_flow-[\d.]+-py3", text)) == text.count(wheel)
+        assert "pip install autobot-flow" in text, path.name
+        assert "autobot_flow-" not in text, path.name
+    for path in (SITE / "index.html", SITE / "docs.html"):
+        assert "pypi.org/project/autobot-flow" in path.read_text(encoding="utf-8")
