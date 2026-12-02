@@ -200,7 +200,7 @@
       button.setAttribute("aria-pressed", String(button.textContent === tool.name));
     }
     const table = make("table");
-    const caption = make("caption", `autobot-flow 0.8.0 and ${tool.name} (${tool.version})`);
+    const caption = make("caption", `autobot-flow 0.9.0 and ${tool.name} (${tool.version})`);
     const head = make("tr");
     for (const text of ["Question", "autobot-flow", tool.name]) {
       const cell = make("th", text);
