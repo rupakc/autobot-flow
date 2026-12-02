@@ -265,9 +265,13 @@ class Api:
         output: JsonValue = None
         if record.status == "completed" and result_step in steps:
             output = steps[result_step].output
-        errors: dict[str, JsonValue] = {
-            name: step.error for name, step in steps.items() if step.status == "failed"
-        }
+        # Step errors can embed tool arguments, so only ``operate`` may read them.
+        operate = scope == "operate"
+        errors: dict[str, JsonValue] = (
+            {name: step.error for name, step in steps.items() if step.status == "failed"}
+            if operate
+            else {}
+        )
         items: list[JsonValue] = [_present(i, scope) for i in store.open_items(record.id)]
         return Response(
             200,
@@ -277,7 +281,8 @@ class Api:
                 "status": record.status,
                 "active": record.id in self.dispatcher.active,
                 "steps": [
-                    {"id": s.id, "status": s.status, "error": s.error} for s in steps.values()
+                    {"id": s.id, "status": s.status, "error": s.error if operate else None}
+                    for s in steps.values()
                 ],
                 "usage": record.usage,
                 "errors": errors,

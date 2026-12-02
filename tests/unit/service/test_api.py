@@ -270,9 +270,28 @@ def test_failed_run_shows_step_errors(tmp_path: Path) -> None:
     run, _ = workflow.create_run(plan=workflow.load_plan())
     d.claim_next()
     d.run_one(run)
-    body = api.handle(req("GET", f"/v1/runs/{run}", SUBMIT)).body
+    body = api.handle(req("GET", f"/v1/runs/{run}", OPERATOR)).body
     assert body["status"] == "failed" and body["errors"] == {"one": "the model is down"}
+    assert body["steps"][0]["error"] == "the model is down"
     assert body["output"] is None
+
+
+def test_submit_scope_never_sees_step_error_strings(tmp_path: Path) -> None:
+    def broken(messages: Any) -> str:
+        raise ModelError("the model is down: secret-argument")
+
+    api, workflow, d = api_for(tmp_path, replies=broken)
+    run, _ = workflow.create_run(plan=workflow.load_plan())
+    d.claim_next()
+    d.run_one(run)
+    body = api.handle(req("GET", f"/v1/runs/{run}", SUBMIT)).body
+    assert body["status"] == "failed" and body["errors"] == {}
+    assert body["steps"][0]["status"] == "failed" and body["steps"][0]["error"] is None
+    assert "secret-argument" not in json.dumps(body)
+    assert "output" in body and "review" in body
+    operate = api.handle(req("GET", f"/v1/runs/{run}", OPERATOR)).body
+    assert operate["errors"] == {"one": "the model is down: secret-argument"}
+    assert operate["steps"][0]["error"] == "the model is down: secret-argument"
 
 
 def test_resume_route_requires_operate_and_a_failed_run(tmp_path: Path) -> None:
