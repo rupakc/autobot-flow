@@ -5,6 +5,12 @@ before 1.0.
 
 ## Unreleased
 
+## 0.9.0 - 2026-12-02
+
+- **Changed:** the service `submit` scope no longer sees step error strings or the errors map; those are `operate` only (run output and review stay visible to submit).
+- **Security:** the CI dependency audit now covers the optional extras (mcp, retrieval-local, langchain, openai-agents).
+- **Tests:** the pre-push rule-detection tests use deterministic secret values to remove a rare gitleaks flake.
+
 ## 0.8.0 - 2026-12-01
 
 - **Added:** framework adapters. Use LangChain chat models as autobot-flow models (`LangChainModel`) and LangChain tools as gated tools (`from_langchain_tool`, `schema_tool`), behind the same rules, approvals, records and simulation. Wrapped tools default to high-risk changes.

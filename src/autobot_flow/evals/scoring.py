@@ -185,6 +185,8 @@ def grade_case(
         elif obs.status == "waiting":
             verdict, detail = "indeterminate", "the run is waiting; the harness never answers"
         elif obs.status == "failed":
+            # Deliberately conservative: a failed run scores 0 so a candidate with transient
+            # failures is not adopted (`more_run_failures` also guards it). Not a bug.
             verdict, detail = "fail", "the run failed"
         else:
             verdict, detail = "invalid", "the run ended in an unknown state"

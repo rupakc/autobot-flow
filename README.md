@@ -12,15 +12,15 @@ service (`autobot-flow serve`, standard library only) that holds anything needin
 [Wiki](https://github.com/rupakc/autobot-flow/wiki) |
 [Comparison](https://github.com/rupakc/autobot-flow/wiki/Comparison)
 
-> This is an early release (0.8.0). Config files and the Python API may change before 1.0.
+> This is an early release (0.9.0). Config files and the Python API may change before 1.0.
 
 ## Install
 
 You need Python 3.11 or newer. Install the wheel from the
-[v0.8.0 release](https://github.com/rupakc/autobot-flow/releases/tag/v0.8.0):
+[v0.9.0 release](https://github.com/rupakc/autobot-flow/releases/tag/v0.9.0):
 
 ```
-pip install https://github.com/rupakc/autobot-flow/releases/download/v0.8.0/autobot_flow-0.8.0-py3-none-any.whl
+pip install https://github.com/rupakc/autobot-flow/releases/download/v0.9.0/autobot_flow-0.9.0-py3-none-any.whl
 ```
 
 It isn't on PyPI yet.
