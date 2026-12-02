@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>autobot-flow developer docs</title>
 <meta name="description" content="How to set up, run and extend autobot-flow workflows.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="autobot-flow developer docs">
 <meta name="theme-color" content="#0a4f78">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
@@ -30,6 +32,7 @@
     <a href="#runs">Pause and resume</a>
     <a href="#python">Python API</a>
     <a href="#commands">Commands</a>
+    <a href="#features">More features</a>
     <a href="#models">Models</a>
     <a href="#extend">Add your own model</a>
     <a href="#limits">Limits</a>
@@ -42,13 +45,14 @@
 <section id="quickstart">
 <h2>Quickstart</h2>
 <p>You need Python 3.11 or newer.</p>
-<pre><code>pip install https://github.com/rupakc/autobot-flow/releases/download/v0.9.0/autobot_flow-0.9.0-py3-none-any.whl
+<pre><code>pip install autobot-flow
 mkdir demo
 cd demo
 autobot-flow doctor
 autobot-flow init --model claude-code:sonnet
 autobot-flow simulate
 autobot-flow run</code></pre>
+<p>Optional extras: <code>autobot-flow[mcp]</code>, <code>autobot-flow[retrieval-local]</code>, <code>autobot-flow[langchain]</code> and <code>autobot-flow[openai-agents]</code>. The base install needs only pydantic, PyYAML and jsonschema. See <a href="#features">More features</a>.</p>
 <p><code>doctor</code> looks for API keys and installed commands. It doesn't check that they work. <code>init</code> creates an example with a ready-made plan. <code>simulate</code> doesn't call any models. <code>run</code> uses the model you chose.</p>
 <p>For your own workflow, write <code>autobot.yaml</code>, then run <code>autobot-flow plan</code>. Planning uses your model, and it may ask you questions first. Review <code>autobot.plan.json</code> before you simulate and run it.</p>
 </section>
@@ -135,7 +139,7 @@ def add_note(order_id: str, text: str) -&gt; str:
 <tr><th scope="row"><code>semi-autonomous</code></th><td>Runs</td><td>Asks</td></tr>
 <tr><th scope="row"><code>fully-autonomous</code></th><td>Runs</td><td>Runs</td></tr>
 </tbody></table></div>
-<p>A rule can have <code>action</code>, <code>effect</code>, <code>when</code>, <code>risk</code> and <code>approval</code>. Tool names can include <code>*</code>. Values in <code>when</code> must match exactly. A rule's <code>risk</code> replaces the tool's own risk. If matching rules set different risks, high wins.</p>
+<p>A rule can have <code>action</code>, <code>effect</code>, <code>when</code>, <code>risk</code> and <code>approval</code>. Tool names can include <code>*</code>, <code>?</code> and <code>[abc]</code> patterns (the demo on the home page supports only <code>*</code>). Values in <code>when</code> must match exactly. A rule's <code>risk</code> replaces the tool's own risk. If matching rules set different risks, high wins.</p>
 </section>
 
 <section id="runs">
@@ -182,9 +186,27 @@ print(result.output, result.review, result.errors)</code></pre>
 <tr><th scope="row"><code>run</code>, <code>resume</code></th><td>Start or continue a run</td></tr>
 <tr><th scope="row"><code>status</code></th><td>Show runs and anything waiting for you</td></tr>
 <tr><th scope="row"><code>approve</code>, <code>deny</code>, <code>answer</code></th><td>Respond to a waiting item</td></tr>
+<tr><th scope="row"><code>sandbox</code></th><td>Show what the command-tool sandbox can and can't enforce on this machine</td></tr>
+<tr><th scope="row"><code>eval</code></th><td>Score the saved plan against the cases in <code>autobot.evals.yaml</code></td></tr>
+<tr><th scope="row"><code>improve</code>, <code>adopt</code></th><td>Hill-climb the tunable plan fields and write a proposal only, then replace the saved plan with a session's best plan</td></tr>
+<tr><th scope="row"><code>serve</code></th><td>Run the saved plan as a service that accepts runs over HTTP</td></tr>
+<tr><th scope="row"><code>mcp</code></th><td>Pin and list MCP tool servers</td></tr>
 </tbody></table></div>
 <p>Put <code>--json</code> after a command to get JSON output. Set inputs with <code>run --input NAME=VALUE</code>, or use <code>run --inputs FILE</code> for a JSON file. To use another config file, put <code>-c FILE</code> after the command. This doesn't apply to <code>init</code> or <code>doctor</code>.</p>
 <p>Exit codes: 0 means done, 1 means failed, 2 means there's a problem with the command or config, and 3 means it's waiting for you.</p>
+</section>
+
+<section id="features">
+<h2>More features</h2>
+<p>Each of these has its own wiki page. They are all optional.</p>
+<ul>
+<li><a href="https://github.com/rupakc/autobot-flow/wiki/MCP">MCP tools</a> (0.3.0): tools from MCP servers under the same rules. Extra <code>mcp</code>.</li>
+<li><a href="https://github.com/rupakc/autobot-flow/wiki/Retrieval">Document search</a> (0.5.0): agents search files in your workflow folder. Extra <code>retrieval-local</code> adds local embeddings.</li>
+<li><a href="https://github.com/rupakc/autobot-flow/wiki/Sandbox">Sandbox</a> (0.5.0): limits for command and code tools. It is a resource and accident guard, not a security boundary.</li>
+<li><a href="https://github.com/rupakc/autobot-flow/wiki/Evals">Evals and hill climbing</a> (0.6.0): <code>eval</code>, <code>improve</code> and <code>adopt</code>. Tested with scripted and fake models.</li>
+<li><a href="https://github.com/rupakc/autobot-flow/wiki/Deployment">Service mode and deployment</a> (0.7.0): <code>serve</code>, with example Compose and Kubernetes files.</li>
+<li><a href="https://github.com/rupakc/autobot-flow/wiki/Frameworks">Other agent frameworks</a> (0.8.0): LangChain chat models and tools, and a governed toolbox for LangChain and the OpenAI Agents SDK. Extras <code>langchain</code> and <code>openai-agents</code>. Tested offline against langchain-core 1.8.5 and openai-agents 0.26.2. LangGraph itself was not tested.</li>
+</ul>
 </section>
 
 <section id="models">
@@ -221,14 +243,14 @@ workflow = Workflow.from_file("autobot.yaml", models={"default": MyModel()})</co
 <li>Agents see up to 50,000 characters of each tool result. The AI reviewer sees up to 10,000.</li>
 <li>Inputs, conversations and tool results are sent to the models that need them. They're also saved unencrypted on your computer.</li>
 <li>Calls already in progress can go slightly over a usage limit.</li>
-<li>Adapters for other agent frameworks, cloud-specific templates and Postgres aren't available yet.</li>
+<li>Adapters for frameworks beyond LangChain and the OpenAI Agents SDK, cloud-specific templates and Postgres aren't available yet. The MCP, search, evals and framework features have been tested only with fakes.</li>
 </ul>
 </section>
 </main>
 </div>
 <footer>
   <p>autobot-flow is open source under the MIT license. Made by Rupak Chakraborty.</p>
-  <p><a href="./">Home</a> <a href="https://github.com/rupakc/autobot-flow/wiki">Wiki</a> <a href="https://github.com/rupakc/autobot-flow/issues">Report a problem</a></p>
+  <p><a href="./">Home</a> <a href="https://github.com/rupakc/autobot-flow/wiki">Wiki</a> <a href="https://github.com/rupakc/autobot-flow/releases">Releases</a> <a href="https://pypi.org/project/autobot-flow/">PyPI</a> <a href="https://github.com/rupakc/autobot-flow/issues">Report a problem</a></p>
 </footer>
 </body>
 </html>
